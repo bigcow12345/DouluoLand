@@ -1,0 +1,704 @@
+{
+  "lay_1765885699026": {
+    "nickname": "lay",
+    "createdAt": "2025-12-16T11:25:32.111Z",
+    "lastLogin": "2025-12-16T11:48:19.025Z",
+    "stats": {
+      "level": 9,
+      "exp": 1639,
+      "maxExp": 2553,
+      "hp": 0,
+      "maxHp": 260,
+      "mp": 180,
+      "maxMp": 180,
+      "soulSpirit": {
+        "id": "bow",
+        "name": "弓",
+        "type": "weapon",
+        "element": "wood",
+        "baseStats": {
+          "attack": 10,
+          "speed": 5,
+          "defense": 3,
+          "hpBonus": 0
+        },
+        "attackRange": 250,
+        "attackType": "ranged",
+        "sprite": "bow",
+        "description": "远程武器，攻击力最低但可以远距离攻击"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": []
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 17,
+      "soulBones": [
+        {
+          "part": "torso",
+          "boneType": "torso_berserker",
+          "boneName": "狂战躯干骨",
+          "rarity": "epic",
+          "passive": {
+            "id": "last_stand",
+            "name": "背水一战",
+            "description": "HP低于10%时触发，恢复满状态并全属性+50%持续1分钟，之后全属性-50%持续24小时，冷却24小时",
+            "type": "berserk",
+            "trigger": "on_near_death",
+            "threshold": 0.1,
+            "effect": {
+              "fullRestore": true,
+              "buff": {
+                "allStats": 0.5,
+                "duration": 60000
+              },
+              "debuff": {
+                "allStats": -0.5,
+                "duration": 86400000
+              },
+              "cooldown": 86400000
+            }
+          },
+          "level": 18
+        }
+      ],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -823.9015344807589,
+      "y": -570.9253030335858
+    },
+    "deathInfo": {
+      "killedBy": "forest_wolf",
+      "killerLevel": 14,
+      "deathTime": "2025-12-16T11:48:19.026Z",
+      "deathLocation": {
+        "x": -823.9015344807589,
+        "y": -570.9253030335858
+      }
+    },
+    "archived": true
+  },
+  "lay_1765978405650": {
+    "nickname": "lay",
+    "createdAt": "2025-12-17T13:28:23.686Z",
+    "lastLogin": "2025-12-17T13:33:25.649Z",
+    "stats": {
+      "level": 1,
+      "exp": 0,
+      "maxExp": 100,
+      "hp": 0,
+      "maxHp": 100,
+      "mp": 100,
+      "maxMp": 100,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "bear",
+        "name": "熊",
+        "type": "beast",
+        "element": "earth",
+        "baseStats": {
+          "attack": 20,
+          "speed": -5,
+          "defense": 20,
+          "hpBonus": 60
+        },
+        "attackRange": 80,
+        "attackType": "melee",
+        "transformBonus": {
+          "defense": 30,
+          "hp": 50
+        },
+        "sprite": "bear_form",
+        "description": "防御型兽武魂，生命值最高但移动速度慢"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [],
+      "training": {
+        "hpDamageAccum": 129,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 0,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -2038.8183929842673,
+      "y": -956.1566744657531
+    },
+    "deathInfo": {
+      "killedBy": "tree_spirit",
+      "killerLevel": 19,
+      "deathTime": "2025-12-17T13:33:25.650Z",
+      "deathLocation": {
+        "x": -2038.8183929842673,
+        "y": -956.1566744657531
+      }
+    },
+    "archived": true
+  },
+  "lay_1765978656718": {
+    "nickname": "lay",
+    "createdAt": "2025-12-17T13:36:30.558Z",
+    "lastLogin": "2025-12-17T13:37:36.718Z",
+    "stats": {
+      "level": 10,
+      "exp": 0,
+      "maxExp": 1000,
+      "hp": 0,
+      "maxHp": 100,
+      "mp": 100,
+      "maxMp": 100,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "wolf",
+        "name": "狼",
+        "type": "beast",
+        "element": "wood",
+        "baseStats": {
+          "attack": 18,
+          "speed": 25,
+          "defense": 8,
+          "hpBonus": 30
+        },
+        "attackRange": 70,
+        "attackType": "melee",
+        "transformBonus": {
+          "speed": 30,
+          "attack": 10
+        },
+        "sprite": "wolf_form",
+        "description": "速度型兽武魂，移动速度最快"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [],
+      "training": {
+        "hpDamageAccum": 534,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 0,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -3102.0851040196185,
+      "y": -1465.5535704727545
+    },
+    "deathInfo": {
+      "killedBy": "tree_spirit",
+      "killerLevel": 19,
+      "deathTime": "2025-12-17T13:37:36.718Z",
+      "deathLocation": {
+        "x": -3102.0851040196185,
+        "y": -1465.5535704727545
+      }
+    },
+    "archived": true
+  },
+  "lay_1765978814840": {
+    "nickname": "lay",
+    "createdAt": "2025-12-17T13:39:04.940Z",
+    "lastLogin": "2025-12-17T13:40:14.839Z",
+    "stats": {
+      "level": 10,
+      "exp": 0,
+      "maxExp": 1000,
+      "hp": 0,
+      "maxHp": 100,
+      "mp": 100,
+      "maxMp": 100,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "wolf",
+        "name": "狼",
+        "type": "beast",
+        "element": "wood",
+        "baseStats": {
+          "attack": 18,
+          "speed": 25,
+          "defense": 8,
+          "hpBonus": 30
+        },
+        "attackRange": 70,
+        "attackType": "melee",
+        "transformBonus": {
+          "speed": 30,
+          "attack": 10
+        },
+        "sprite": "wolf_form",
+        "description": "速度型兽武魂，移动速度最快"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [],
+      "training": {
+        "hpDamageAccum": 610,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 1,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -2381.5174689599608,
+      "y": -1926.744655611833
+    },
+    "deathInfo": {
+      "killedBy": "tree_spirit",
+      "killerLevel": 6,
+      "deathTime": "2025-12-17T13:40:14.840Z",
+      "deathLocation": {
+        "x": -2381.5174689599608,
+        "y": -1926.744655611833
+      }
+    },
+    "archived": true
+  },
+  "lay_1765979142885": {
+    "nickname": "lay",
+    "createdAt": "2025-12-17T13:40:15.535Z",
+    "lastLogin": "2025-12-17T13:45:42.884Z",
+    "stats": {
+      "level": 10,
+      "exp": 0,
+      "maxExp": 1000,
+      "hp": 0,
+      "maxHp": 100,
+      "mp": 100,
+      "maxMp": 100,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "bear",
+        "name": "熊",
+        "type": "beast",
+        "element": "earth",
+        "baseStats": {
+          "attack": 20,
+          "speed": -5,
+          "defense": 20,
+          "hpBonus": 60
+        },
+        "attackRange": 80,
+        "attackType": "melee",
+        "transformBonus": {
+          "defense": 30,
+          "hp": 50
+        },
+        "sprite": "bear_form",
+        "description": "防御型兽武魂，生命值最高但移动速度慢"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [],
+      "training": {
+        "hpDamageAccum": 525,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 1,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -2270.8696186149737,
+      "y": -2320.2170301188135
+    },
+    "deathInfo": {
+      "killedBy": "tree_spirit",
+      "killerLevel": 19,
+      "deathTime": "2025-12-17T13:45:42.885Z",
+      "deathLocation": {
+        "x": -2270.8696186149737,
+        "y": -2320.2170301188135
+      }
+    },
+    "archived": true
+  },
+  "lay_1765979747182": {
+    "nickname": "lay",
+    "createdAt": "2025-12-17T13:45:46.516Z",
+    "lastLogin": "2025-12-17T13:55:47.180Z",
+    "stats": {
+      "level": 10,
+      "exp": 0,
+      "maxExp": 1000,
+      "hp": 0,
+      "maxHp": 100,
+      "mp": 100,
+      "maxMp": 100,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "tiger",
+        "name": "虎",
+        "type": "beast",
+        "element": "fire",
+        "baseStats": {
+          "attack": 22,
+          "speed": 15,
+          "defense": 10,
+          "hpBonus": 40
+        },
+        "attackRange": 75,
+        "attackType": "melee",
+        "transformBonus": {
+          "attack": 20,
+          "defense": 5
+        },
+        "sprite": "tiger_form",
+        "description": "攻击型兽武魂，爆发力强"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [],
+      "training": {
+        "hpDamageAccum": 549,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 0,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -2186.36938776264,
+      "y": -2177.9379771071353
+    },
+    "deathInfo": {
+      "killedBy": "tree_spirit",
+      "killerLevel": 6,
+      "deathTime": "2025-12-17T13:55:47.182Z",
+      "deathLocation": {
+        "x": -2186.36938776264,
+        "y": -2177.9379771071353
+      }
+    },
+    "archived": true
+  },
+  "lay_1766021971877": {
+    "nickname": "lay",
+    "createdAt": "2025-12-17T13:55:47.762Z",
+    "lastLogin": "2025-12-18T01:39:31.877Z",
+    "stats": {
+      "level": 11,
+      "exp": 0,
+      "maxExp": 1500,
+      "hp": 0,
+      "maxHp": 210,
+      "mp": 230,
+      "maxMp": 230,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "wolf",
+        "name": "狼",
+        "type": "beast",
+        "element": "wood",
+        "baseStats": {
+          "attack": 18,
+          "speed": 25,
+          "defense": 8,
+          "hpBonus": 30
+        },
+        "attackRange": 70,
+        "attackType": "melee",
+        "transformBonus": {
+          "speed": 30,
+          "attack": 10
+        },
+        "sprite": "wolf_form",
+        "description": "速度型兽武魂，移动速度最快"
+      },
+      "soulRings": [
+        {
+          "level": 12,
+          "element": "wood",
+          "beastId": "tree_spirit",
+          "skill": "藤鞭"
+        }
+      ],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [
+        {
+          "id": "vine_whip",
+          "name": "藤鞭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 25,
+          "range": 90,
+          "cooldown": 2200,
+          "visual": "projectile",
+          "description": "用藤蔓抽打敌人",
+          "ringIndex": 0,
+          "beastType": "tree_spirit",
+          "element": "wood"
+        }
+      ],
+      "training": {
+        "hpDamageAccum": 405,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 20,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 1,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -2280.7543985319876,
+      "y": -2042.880406295233
+    },
+    "deathInfo": {
+      "killedBy": "tree_spirit",
+      "killerLevel": 19,
+      "deathTime": "2025-12-18T01:39:31.877Z",
+      "deathLocation": {
+        "x": -2280.7543985319876,
+        "y": -2042.880406295233
+      }
+    },
+    "archived": true
+  },
+  "lay_1766024077452": {
+    "nickname": "lay",
+    "createdAt": "2025-12-18T01:45:49.024Z",
+    "lastLogin": "2025-12-18T02:14:37.452Z",
+    "stats": {
+      "level": 11,
+      "exp": 0,
+      "maxExp": 1500,
+      "hp": 0,
+      "maxHp": 210,
+      "mp": 200,
+      "maxMp": 230,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "bow",
+        "name": "弓",
+        "type": "weapon",
+        "element": "wood",
+        "baseStats": {
+          "attack": 10,
+          "speed": 5,
+          "defense": 3,
+          "hpBonus": 0
+        },
+        "attackRange": 250,
+        "attackType": "ranged",
+        "sprite": "bow",
+        "description": "远程武器，攻击力最低但可以远距离攻击"
+      },
+      "soulRings": [
+        {
+          "level": 11,
+          "element": "wood",
+          "beastId": "tree_spirit",
+          "skill": "藤鞭"
+        }
+      ],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [
+        {
+          "id": "vine_whip",
+          "name": "藤鞭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 25,
+          "range": 90,
+          "cooldown": 2200,
+          "visual": "projectile",
+          "description": "用藤蔓抽打敌人",
+          "ringIndex": 0,
+          "beastType": "tree_spirit",
+          "element": "wood"
+        }
+      ],
+      "training": {
+        "hpDamageAccum": 591,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 60,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 6,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -3394.446830932095,
+      "y": -2287.746262546167
+    },
+    "deathInfo": {
+      "killedBy": "forest_wolf",
+      "killerLevel": 8,
+      "deathTime": "2025-12-18T02:14:37.452Z",
+      "deathLocation": {
+        "x": -3394.446830932095,
+        "y": -2287.746262546167
+      }
+    },
+    "archived": true
+  }
+}

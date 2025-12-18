@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>占位符素材生成器</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            background: #2c2c2c;
+            color: #fff;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        h1 { color: #4CAF50; }
+        .section {
+            background: #3c3c3c;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+        }
+        canvas {
+            border: 2px solid #666;
+            margin: 10px;
+            background: #fff;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 4px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        button.secondary {
+            background: #2196F3;
+        }
+        button.secondary:hover {
+            background: #0b7dda;
+        }
+        .preview {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .info {
+            background: #4a4a4a;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .drawing-section {
+            display: grid;
+            grid-template-columns: 1fr 300px;
+            gap: 20px;
+        }
+        .drawing-tools {
+            background: #4a4a4a;
+            padding: 15px;
+            border-radius: 8px;
+        }
+        .tool-group {
+            margin-bottom: 20px;
+        }
+        .tool-group label {
+            display: block;
+            margin-bottom: 8px;
+            color: #ccc;
+        }
+        .tool-group input[type="color"] {
+            width: 100%;
+            height: 40px;
+            border: none;
+            cursor: pointer;
+        }
+        .tool-group input[type="range"] {
+            width: 100%;
+        }
+        .tool-buttons {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .tool-button {
+            background: #555;
+            border: 2px solid transparent;
+            padding: 8px 12px;
+            cursor: pointer;
+            border-radius: 4px;
+            transition: all 0.3s;
+        }
+        .tool-button.active {
+            background: #2196F3;
+            border-color: #fff;
+        }
+        .tool-button:hover {
+            background: #666;
+        }
+        .color-palette {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .color-swatch {
+            width: 40px;
+            height: 40px;
+            border-radius: 4px;
+            cursor: pointer;
+            border: 2px solid transparent;
+        }
+        .color-swatch:hover {
+            border-color: #fff;
+        }
+        .color-swatch.active {
+            border-color: #fff;
+            box-shadow: 0 0 0 2px #2196F3;
+        }
+        .drawing-canvas-container {
+            text-align: center;
+        }
+        .drawing-canvas-container canvas {
+            background: #fff;
+            cursor: crosshair;
+        }
+        .preset-sizes {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .preset-sizes button {
+            flex: 1;
+            padding: 8px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎨 占位符素材生成器</h1>
+        <p>这个工具会生成简单的占位符图片，让你可以立即测试游戏。</p>
+        
+        <div class="section">
+            <h2>🎨 自定义绘图区</h2>
+            <div class="drawing-section">
+                <div class="drawing-canvas-container">
+                    <div class="info">绘制区 - 在下方画布上绘图，然后点击下载</div>
+                    <canvas id="customCanvas" width="256" height="256"></canvas>
+                    <div style="margin-top: 15px;">
+                        <button onclick="downloadCanvas('customCanvas', 'custom_sprite.png')">💾 下载自定义素材</button>
+                        <button onclick="clearDrawing()" class="secondary">🗑️ 清空画布</button>
+                        <button onclick="setCanvasSize(32, 32)" class="secondary">32×32</button>
+                        <button onclick="setCanvasSize(64, 64)" class="secondary">64×64</button>
+                        <button onclick="setCanvasSize(128, 128)" class="secondary">128×128</button>
+                    </div>
+                </div>
+                
+                <div class="drawing-tools">
+                    <div class="tool-group">
+                        <label>画笔工具</label>
+                        <div class="tool-buttons">
+                            <button class="tool-button active" onclick="setTool('pen')">✏️ 画笔</button>
+                            <button class="tool-button" onclick="setTool('eraser')">🧽 橡皮</button>
+                            <button class="tool-button" onclick="setTool('fill')">🎨 填充</button>
+                            <button class="tool-button" onclick="setTool('line')">📏 直线</button>
+                            <button class="tool-button" onclick="setTool('rect')">⬜ 矩形</button>
+                            <button class="tool-button" onclick="setTool('circle')">⭕ 圆形</button>
+                        </div>
+                    </div>
+                    
+                    <div class="tool-group">
+                        <label>画笔大小: <span id="brushSizeValue">5</span>px</label>
+                        <input type="range" id="brushSize" min="1" max="20" value="5" oninput="updateBrushSize()">
+                    </div>
+                    
+                    <div class="tool-group">
+                        <label>颜色选择</label>
+                        <input type="color" id="colorPicker" value="#ff0000" onchange="updateColor(this.value)">
+                        
+                        <label style="margin-top: 15px;">常用颜色</label>
+                        <div class="color-palette">
+                            <div class="color-swatch active" style="background: #ff0000;" onclick="setColor('#ff0000')"></div>
+                            <div class="color-swatch" style="background: #00ff00;" onclick="setColor('#00ff00')"></div>
+                            <div class="color-swatch" style="background: #0000ff;" onclick="setColor('#0000ff')"></div>
+                            <div class="color-swatch" style="background: #ffff00;" onclick="setColor('#ffff00')"></div>
+                            <div class="color-swatch" style="background: #ff00ff;" onclick="setColor('#ff00ff')"></div>
+                            <div class="color-swatch" style="background: #00ffff;" onclick="setColor('#00ffff')"></div>
+                            <div class="color-swatch" style="background: #ffffff;" onclick="setColor('#ffffff')"></div>
+                            <div class="color-swatch" style="background: #000000;" onclick="setColor('#000000')"></div>
+                            <div class="color-swatch" style="background: #ff8800;" onclick="setColor('#ff8800')"></div>
+                            <div class="color-swatch" style="background: #8800ff;" onclick="setColor('#8800ff')"></div>
+                            <div class="color-swatch" style="background: #0088ff;" onclick="setColor('#0088ff')"></div>
+                            <div class="color-swatch" style="background: #ff0088;" onclick="setColor('#ff0088')"></div>
+                            <div class="color-swatch" style="background: #88ff00;" onclick="setColor('#88ff00')"></div>
+                            <div class="color-swatch" style="background: #00ff88;" onclick="setColor('#00ff88')"></div>
+                            <div class="color-swatch" style="background: #888888;" onclick="setColor('#888888')"></div>
+                            <div class="color-swatch" style="background: #cccccc;" onclick="setColor('#cccccc')"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="tool-group">
+                        <label>预设尺寸</label>
+                        <div class="preset-sizes">
+                            <button onclick="setCanvasSize(32, 32)">32×32</button>
+                            <button onclick="setCanvasSize(48, 48)">48×48</button>
+                            <button onclick="setCanvasSize(64, 64)">64×64</button>
+                        </div>
+                        <div class="preset-sizes">
+                            <button onclick="setCanvasSize(96, 96)">96×96</button>
+                            <button onclick="setCanvasSize(128, 128)">128×128</button>
+                            <button onclick="setCanvasSize(256, 256)">256×256</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 原有部分保持不变 -->
+        <div class="section">
+            <h2>1. 玩家角色</h2>
+            <div class="info">尺寸: 32x32 | 颜色: 绿色</div>
+            <canvas id="player" width="32" height="32"></canvas>
+            <button onclick="downloadCanvas('player', 'player.png')">下载</button>
+        </div>
+
+        <div class="section">
+            <h2>2. 魂兽</h2>
+            <div class="preview">
+                <!-- ... 原有魂兽部分 ... -->
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>3. UI 元素</h2>
+            <div class="preview">
+                <!-- ... 原有UI部分 ... -->
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>4. 物品</h2>
+            <div class="preview">
+                <!-- ... 原有物品部分 ... -->
+            </div>
+        </div>
+
+        <div class="section">
+            <button onclick="downloadAll()" style="font-size: 18px; padding: 15px 30px;">
+                📦 下载全部素材（ZIP）
+            </button>
+            <p style="color: #aaa;">注意：需要手动点击每个"下载"按钮，或使用浏览器扩展批量下载</p>
+        </div>
+    </div>
+
+    <script>
+        // ==================== 绘图功能 ====================
+        let currentTool = 'pen';
+        let isDrawing = false;
+        let lastX = 0;
+        let lastY = 0;
+        let startX = 0;
+        let startY = 0;
+        let currentColor = '#ff0000';
+        let brushSize = 5;
+        let customCanvas, customCtx;
+
+        // 初始化自定义画布
+        function initCustomCanvas() {
+            customCanvas = document.getElementById('customCanvas');
+            customCtx = customCanvas.getContext('2d');
+            
+            // 设置初始背景为白色
+            customCtx.fillStyle = '#ffffff';
+            customCtx.fillRect(0, 0, customCanvas.width, customCanvas.height);
+            
+            // 添加事件监听
+            customCanvas.addEventListener('mousedown', startDrawing);
+            customCanvas.addEventListener('mousemove', draw);
+            customCanvas.addEventListener('mouseup', stopDrawing);
+            customCanvas.addEventListener('mouseout', stopDrawing);
+            
+            // 触摸屏支持
+            customCanvas.addEventListener('touchstart', handleTouchStart);
+            customCanvas.addEventListener('touchmove', handleTouchMove);
+            customCanvas.addEventListener('touchend', handleTouchEnd);
+        }
+
+        function setTool(tool) {
+            currentTool = tool;
+            // 更新工具按钮状态
+            document.querySelectorAll('.tool-button').forEach(btn => {
+                btn.classList.remove('active');
+            });
+            event.target.classList.add('active');
+        }
+
+        function updateBrushSize() {
+            brushSize = document.getElementById('brushSize').value;
+            document.getElementById('brushSizeValue').textContent = brushSize;
+        }
+
+        function updateColor(color) {
+            currentColor = color;
+            updateColorSwatches(color);
+        }
+
+        function setColor(color) {
+            currentColor = color;
+            document.getElementById('colorPicker').value = color;
+            updateColorSwatches(color);
+        }
+
+        function updateColorSwatches(selectedColor) {
+            document.querySelectorAll('.color-swatch').forEach(swatch => {
+                swatch.classList.remove('active');
+                if (swatch.style.background === selectedColor || 
+                    swatch.style.backgroundColor === selectedColor) {
+                    swatch.classList.add('active');
+                }
+            });
+        }
+
+        function setCanvasSize(width, height) {
+            customCanvas.width = width;
+            customCanvas.height = height;
+            // 重新设置白色背景
+            customCtx.fillStyle = '#ffffff';
+            customCtx.fillRect(0, 0, width, height);
+        }
+
+        function startDrawing(e) {
+            isDrawing = true;
+            const rect = customCanvas.getBoundingClientRect();
+            const scaleX = customCanvas.width / rect.width;
+            const scaleY = customCanvas.height / rect.height;
+            
+            startX = (e.clientX - rect.left) * scaleX;
+            startY = (e.clientY - rect.top) * scaleY;
+            lastX = startX;
+            lastY = startY;
+            
+            // 如果是填充工具，立即执行
+            if (currentTool === 'fill') {
+                floodFill(startX, startY);
+                isDrawing = false;
+            }
+        }
+
+        function draw(e) {
+            if (!isDrawing || currentTool === 'fill') return;
+            
+            const rect = customCanvas.getBoundingClientRect();
+            const scaleX = customCanvas.width / rect.width;
+            const scaleY = customCanvas.height / rect.height;
+            const x = (e.clientX - rect.left) * scaleX;
+            const y = (e.clientY - rect.top) * scaleY;
+            
+            customCtx.lineJoin = 'round';
+            customCtx.lineCap = 'round';
+            
+            switch(currentTool) {
+                case 'pen':
+                    customCtx.strokeStyle = currentColor;
+                    customCtx.lineWidth = brushSize;
+                    customCtx.beginPath();
+                    customCtx.moveTo(lastX, lastY);
+                    customCtx.lineTo(x, y);
+                    customCtx.stroke();
+                    break;
+                    
+                case 'eraser':
+                    customCtx.strokeStyle = '#ffffff';
+                    customCtx.lineWidth = brushSize;
+                    customCtx.beginPath();
+                    customCtx.moveTo(lastX, lastY);
+                    customCtx.lineTo(x, y);
+                    customCtx.stroke();
+                    break;
+                    
+                case 'line':
+                    // 绘制临时线条
+                    drawTemp();
+                    break;
+                    
+                case 'rect':
+                case 'circle':
+                    // 绘制临时形状
+                    drawTemp();
+                    break;
+            }
+            
+            lastX = x;
+            lastY = y;
+        }
+
+        function drawTemp() {
+            // 保存当前画布状态
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = customCanvas.width;
+            tempCanvas.height = customCanvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(customCanvas, 0, 0);
+            
+            // 清除并重新绘制
+            customCtx.clearRect(0, 0, customCanvas.width, customCanvas.height);
+            customCtx.drawImage(tempCanvas, 0, 0);
+            
+            // 绘制临时图形
+            customCtx.strokeStyle = currentColor;
+            customCtx.lineWidth = 2;
+            customCtx.fillStyle = currentColor + '80'; // 半透明
+            
+            const rect = customCanvas.getBoundingClientRect();
+            const scaleX = customCanvas.width / rect.width;
+            const scaleY = customCanvas.height / rect.height;
+            const x = (event.clientX - rect.left) * scaleX;
+            const y = (event.clientY - rect.top) * scaleY;
+            
+            if (currentTool === 'line') {
+                customCtx.beginPath();
+                customCtx.moveTo(startX, startY);
+                customCtx.lineTo(x, y);
+                customCtx.stroke();
+            } else if (currentTool === 'rect') {
+                const width = x - startX;
+                const height = y - startY;
+                customCtx.fillRect(startX, startY, width, height);
+                customCtx.strokeRect(startX, startY, width, height);
+            } else if (currentTool === 'circle') {
+                const radius = Math.sqrt(Math.pow(x - startX, 2) + Math.pow(y - startY, 2));
+                customCtx.beginPath();
+                customCtx.arc(startX, startY, radius, 0, Math.PI * 2);
+                customCtx.fill();
+                customCtx.stroke();
+            }
+        }
+
+        function stopDrawing() {
+            if (!isDrawing) return;
+            
+            if (currentTool === 'line' || currentTool === 'rect' || currentTool === 'circle') {
+                const rect = customCanvas.getBoundingClientRect();
+                const scaleX = customCanvas.width / rect.width;
+                const scaleY = customCanvas.height / rect.height;
+                const x = (event.clientX - rect.left) * scaleX;
+                const y = (event.clientY - rect.top) * scaleY;
+                
+                customCtx.strokeStyle = currentColor;
+                customCtx.lineWidth = 2;
+                customCtx.fillStyle = currentColor;
+                
+                if (currentTool === 'line') {
+                    customCtx.beginPath();
+                    customCtx.moveTo(startX, startY);
+                    customCtx.lineTo(x, y);
+                    customCtx.stroke();
+                } else if (currentTool === 'rect') {
+                    const width = x - startX;
+                    const height = y - startY;
+                    customCtx.fillRect(startX, startY, width, height);
+                    customCtx.strokeRect(startX, startY, width, height);
+                } else if (currentTool === 'circle') {
+                    const radius = Math.sqrt(Math.pow(x - startX, 2) + Math.pow(y - startY, 2));
+                    customCtx.beginPath();
+                    customCtx.arc(startX, startY, radius, 0, Math.PI * 2);
+                    customCtx.fill();
+                    customCtx.stroke();
+                }
+            }
+            
+            isDrawing = false;
+        }
+
+        // 洪水填充算法
+        function floodFill(startX, startY) {
+            const imageData = customCtx.getImageData(0, 0, customCanvas.width, customCanvas.height);
+            const pixels = imageData.data;
+            const targetColor = getPixelColor(startX, startY, pixels);
+            const fillColor = hexToRgb(currentColor);
+            
+            if (colorsMatch(targetColor, fillColor)) return;
+            
+            const stack = [[startX, startY]];
+            const width = customCanvas.width;
+            
+            while (stack.length > 0) {
+                const [x, y] = stack.pop();
+                const index = (y * width + x) * 4;
+                
+                if (!isWithinBounds(x, y) || !colorsMatch(getPixelColorAtIndex(index, pixels), targetColor)) {
+                    continue;
+                }
+                
+                // 设置像素颜色
+                pixels[index] = fillColor.r;
+                pixels[index + 1] = fillColor.g;
+                pixels[index + 2] = fillColor.b;
+                pixels[index + 3] = 255;
+                
+                // 添加相邻像素
+                stack.push([x + 1, y]);
+                stack.push([x - 1, y]);
+                stack.push([x, y + 1]);
+                stack.push([x, y - 1]);
+            }
+            
+            customCtx.putImageData(imageData, 0, 0);
+        }
+
+        function getPixelColor(x, y, pixels) {
+            const index = (Math.floor(y) * customCanvas.width + Math.floor(x)) * 4;
+            return {
+                r: pixels[index],
+                g: pixels[index + 1],
+                b: pixels[index + 2],
+                a: pixels[index + 3]
+            };
+        }
+
+        function getPixelColorAtIndex(index, pixels) {
+            return {
+                r: pixels[index],
+                g: pixels[index + 1],
+                b: pixels[index + 2],
+                a: pixels[index + 3]
+            };
+        }
+
+        function colorsMatch(c1, c2) {
+            return c1.r === c2.r && c1.g === c2.g && c1.b === c2.b;
+        }
+
+        function isWithinBounds(x, y) {
+            return x >= 0 && x < customCanvas.width && y >= 0 && y < customCanvas.height;
+        }
+
+        function hexToRgb(hex) {
+            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return result ? {
+                r: parseInt(result[1], 16),
+                g: parseInt(result[2], 16),
+                b: parseInt(result[3], 16)
+            } : {r: 0, g: 0, b: 0};
+        }
+
+        function clearDrawing() {
+            if (confirm('确定要清空画布吗？')) {
+                customCtx.fillStyle = '#ffffff';
+                customCtx.fillRect(0, 0, customCanvas.width, customCanvas.height);
+            }
+        }
+
+        // 触摸屏支持
+        function handleTouchStart(e) {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const mouseEvent = new MouseEvent('mousedown', {
+                clientX: touch.clientX,
+                clientY: touch.clientY
+            });
+            customCanvas.dispatchEvent(mouseEvent);
+        }
+
+        function handleTouchMove(e) {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const mouseEvent = new MouseEvent('mousemove', {
+                clientX: touch.clientX,
+                clientY: touch.clientY
+            });
+            customCanvas.dispatchEvent(mouseEvent);
+        }
+
+        function handleTouchEnd(e) {
+            e.preventDefault();
+            const mouseEvent = new MouseEvent('mouseup', {});
+            customCanvas.dispatchEvent(mouseEvent);
+        }
+
+        // ==================== 原有功能 ====================
+        // ... 原有的drawPlayer, drawBeast, drawButton等函数保持不变 ...
+        // 绘制玩家
+        function drawPlayer() {
+            const canvas = document.getElementById('player');
+            const ctx = canvas.getContext('2d');
+            
+            // 身体
+            ctx.fillStyle = '#00ff00';
+            ctx.fillRect(8, 8, 16, 20);
+            
+            // 头
+            ctx.fillStyle = '#ffcc99';
+            ctx.fillRect(10, 4, 12, 8);
+            
+            // 眼睛
+            ctx.fillStyle = '#000';
+            ctx.fillRect(12, 6, 2, 2);
+            ctx.fillRect(18, 6, 2, 2);
+        }
+
+        // 绘制魂兽
+        function drawBeast(id, color, shape = 'circle') {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = color;
+            
+            if (shape === 'circle') {
+                ctx.beginPath();
+                ctx.arc(16, 16, 12, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (shape === 'rect') {
+                ctx.fillRect(6, 6, 20, 20);
+            } else if (shape === 'triangle') {
+                ctx.beginPath();
+                ctx.moveTo(16, 4);
+                ctx.lineTo(28, 28);
+                ctx.lineTo(4, 28);
+                ctx.closePath();
+                ctx.fill();
+            }
+            
+            // 眼睛
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(10, 12, 4, 4);
+            ctx.fillRect(18, 12, 4, 4);
+            
+            ctx.fillStyle = '#000';
+            ctx.fillRect(11, 13, 2, 2);
+            ctx.fillRect(19, 13, 2, 2);
+        }
+
+        // 绘制按钮
+        function drawButton(id, color, text) {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            
+            // 圆形按钮
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(40, 40, 35, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 边框
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            
+            // 文字
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 20px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 40, 40);
+        }
+
+        // 绘制摇杆
+        function drawJoystick(id, size, color) {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            const center = size / 2;
+            
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(center, center, center - 5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        // 绘制物品
+        function drawItem(id, color, symbol) {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            
+            // 背景
+            ctx.fillStyle = color;
+            ctx.fillRect(4, 4, 24, 24);
+            
+            // 边框
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(4, 4, 24, 24);
+            
+            // 符号
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 16px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(symbol, 16, 16);
+        }
+
+        // 下载画布
+        function downloadCanvas(id, filename) {
+            const canvas = document.getElementById(id);
+            const link = document.createElement('a');
+            link.download = filename;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+
+        // 下载全部
+        function downloadAll() {
+            alert('请依次点击每个"下载"按钮保存素材\n\n建议保存到: public/assets/ 对应文件夹');
+        }
+
+        // 初始化
+        window.onload = function() {
+            // 初始化自定义画布
+            initCustomCanvas();
+            
+            // 原有初始化代码
+            drawPlayer();
+            
+            // 魂兽
+            drawBeast('fire_lizard', '#ff4444', 'circle');
+            drawBeast('fire_slime', '#ff8844', 'circle');
+            drawBeast('water_snake', '#4444ff', 'rect');
+            drawBeast('forest_wolf', '#44ff44', 'triangle');
+            drawBeast('rock_turtle', '#8b7355', 'rect');
+            
+            // 按钮
+            drawButton('btn_attack', '#ff0000', 'ATK');
+            drawButton('btn_pickup', '#ffff00', '拾取');
+            
+            // 摇杆
+            drawJoystick('joystick_base', 80, '#888888');
+            drawJoystick('joystick_stick', 40, '#ffffff');
+            
+            // 物品
+            drawItem('soul_ring', '#9933ff', '○');
+            drawItem('soul_bone', '#ffcc00', '骨');
+            drawItem('meat', '#ff6666', '肉');
+            drawItem('health_potion', '#ff0000', '+');
+        };
+    </script>
+</body>
+</html>

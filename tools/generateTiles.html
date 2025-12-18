@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>瓦片素材生成器</title>
+    <style>
+        body { font-family: Arial; padding: 20px; background: #1a1a2e; color: #fff; }
+        .container { display: flex; flex-wrap: wrap; gap: 20px; }
+        .tile-group { background: #16213e; padding: 15px; border-radius: 8px; }
+        .tile-group h3 { margin-top: 0; }
+        canvas { border: 1px solid #444; display: block; margin: 5px 0; }
+        button { padding: 10px 20px; margin: 5px; cursor: pointer; background: #e94560; color: #fff; border: none; border-radius: 4px; }
+        button:hover { background: #ff6b6b; }
+        .download-all { background: #0f3460; font-size: 18px; padding: 15px 30px; }
+    </style>
+</head>
+<body>
+    <h1>🎨 瓦片素材生成器</h1>
+    <p>生成游戏地图所需的瓦片素材（64x64像素）</p>
+    
+    <button class="download-all" onclick="downloadAll()">📦 下载所有瓦片</button>
+    
+    <div class="container" id="tiles"></div>
+
+    <script>
+        const TILE_SIZE = 64;
+        const tiles = [];
+
+        // 瓦片配置
+        const tileConfigs = [
+            { name: 'grass', label: '草地', colors: ['#4a7c23', '#5a8c33', '#3a6c13'], pattern: 'grass' },
+            { name: 'grass_flower', label: '草地(花)', colors: ['#4a7c23', '#5a8c33'], pattern: 'grass_flower' },
+            { name: 'sand', label: '沙漠', colors: ['#e6c88a', '#d4b678', '#c9a85c'], pattern: 'sand' },
+            { name: 'sand_rock', label: '沙漠(岩石)', colors: ['#e6c88a', '#8b7355'], pattern: 'sand_rock' },
+            { name: 'water', label: '浅水', colors: ['#4a90c2', '#3a80b2', '#5aa0d2'], pattern: 'water' },
+            { name: 'water_deep', label: '深水', colors: ['#1e3a5f', '#0e2a4f', '#2e4a6f'], pattern: 'water' },
+            { name: 'stone', label: '石地', colors: ['#6b6b6b', '#5b5b5b', '#7b7b7b'], pattern: 'stone' },
+            { name: 'stone_ore', label: '矿石', colors: ['#6b6b6b', '#8b6914'], pattern: 'stone_ore' },
+            { name: 'dirt', label: '泥土', colors: ['#8b6914', '#7b5904', '#9b7924'], pattern: 'dirt' },
+            { name: 'town_brick', label: '城镇砖', colors: ['#a08060', '#907050', '#b09070'], pattern: 'brick' },
+            { name: 'town_road', label: '城镇路', colors: ['#c0a080', '#b09070', '#d0b090'], pattern: 'road' },
+        ];
+
+        function createTile(config) {
+            const canvas = document.createElement('canvas');
+            canvas.width = TILE_SIZE;
+            canvas.height = TILE_SIZE;
+            const ctx = canvas.getContext('2d');
+
+            // 基础颜色
+            ctx.fillStyle = config.colors[0];
+            ctx.fillRect(0, 0, TILE_SIZE, TILE_SIZE);
+
+            // 根据模式绘制纹理
+            switch(config.pattern) {
+                case 'grass':
+                    drawGrassPattern(ctx, config.colors);
+                    break;
+                case 'grass_flower':
+                    drawGrassPattern(ctx, config.colors);
+                    drawFlowers(ctx);
+                    break;
+                case 'sand':
+                    drawSandPattern(ctx, config.colors);
+                    break;
+                case 'sand_rock':
+                    drawSandPattern(ctx, [config.colors[0]]);
+                    drawRocks(ctx, config.colors[1]);
+                    break;
+                case 'water':
+                    drawWaterPattern(ctx, config.colors);
+                    break;
+                case 'stone':
+                    drawStonePattern(ctx, config.colors);
+                    break;
+                case 'stone_ore':
+                    drawStonePattern(ctx, [config.colors[0]]);
+                    drawOre(ctx, config.colors[1]);
+                    break;
+                case 'dirt':
+                    drawDirtPattern(ctx, config.colors);
+                    break;
+                case 'brick':
+                    drawBrickPattern(ctx, config.colors);
+                    break;
+                case 'road':
+                    drawRoadPattern(ctx, config.colors);
+                    break;
+            }
+
+            return canvas;
+        }
+
+        function drawGrassPattern(ctx, colors) {
+            // 随机草丛
+            for (let i = 0; i < 30; i++) {
+                const x = Math.random() * TILE_SIZE;
+                const y = Math.random() * TILE_SIZE;
+                ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x - 2, y + 6);
+                ctx.lineTo(x + 2, y + 6);
+                ctx.fill();
+            }
+        }
+
+        function drawFlowers(ctx) {
+            const flowerColors = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff'];
+            for (let i = 0; i < 5; i++) {
+                const x = Math.random() * TILE_SIZE;
+                const y = Math.random() * TILE_SIZE;
+                ctx.fillStyle = flowerColors[Math.floor(Math.random() * flowerColors.length)];
+                ctx.beginPath();
+                ctx.arc(x, y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function drawSandPattern(ctx, colors) {
+            // 沙粒纹理
+            for (let i = 0; i < 100; i++) {
+                const x = Math.random() * TILE_SIZE;
+                const y = Math.random() * TILE_SIZE;
+                ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+                ctx.fillRect(x, y, 2, 2);
+            }
+        }
+
+        function drawRocks(ctx, color) {
+            ctx.fillStyle = color;
+            for (let i = 0; i < 3; i++) {
+                const x = 10 + Math.random() * 44;
+                const y = 10 + Math.random() * 44;
+                const size = 5 + Math.random() * 10;
+                ctx.beginPath();
+                ctx.ellipse(x, y, size, size * 0.7, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function drawWaterPattern(ctx, colors) {
+            // 波浪纹理
+            for (let y = 0; y < TILE_SIZE; y += 8) {
+                ctx.strokeStyle = colors[(y / 8) % colors.length];
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                for (let x = 0; x < TILE_SIZE; x += 4) {
+                    const offsetY = Math.sin(x * 0.2) * 2;
+                    if (x === 0) ctx.moveTo(x, y + offsetY);
+                    else ctx.lineTo(x, y + offsetY);
+                }
+                ctx.stroke();
+            }
+        }
+
+        function drawStonePattern(ctx, colors) {
+            // 石头纹理
+            for (let i = 0; i < 20; i++) {
+                const x = Math.random() * TILE_SIZE;
+                const y = Math.random() * TILE_SIZE;
+                ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+                ctx.fillRect(x, y, 4 + Math.random() * 6, 4 + Math.random() * 6);
+            }
+        }
+
+        function drawOre(ctx, color) {
+            ctx.fillStyle = color;
+            for (let i = 0; i < 4; i++) {
+                const x = 15 + Math.random() * 34;
+                const y = 15 + Math.random() * 34;
+                ctx.beginPath();
+                ctx.moveTo(x, y - 4);
+                ctx.lineTo(x + 4, y);
+                ctx.lineTo(x, y + 4);
+                ctx.lineTo(x - 4, y);
+                ctx.fill();
+            }
+        }
+
+        function drawDirtPattern(ctx, colors) {
+            for (let i = 0; i < 50; i++) {
+                const x = Math.random() * TILE_SIZE;
+                const y = Math.random() * TILE_SIZE;
+                ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+                ctx.beginPath();
+                ctx.arc(x, y, 1 + Math.random() * 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function drawBrickPattern(ctx, colors) {
+            const brickW = 16, brickH = 8;
+            for (let y = 0; y < TILE_SIZE; y += brickH) {
+                const offset = (y / brickH) % 2 === 0 ? 0 : brickW / 2;
+                for (let x = -brickW / 2; x < TILE_SIZE; x += brickW) {
+                    ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+                    ctx.fillRect(x + offset, y, brickW - 1, brickH - 1);
+                }
+            }
+        }
+
+        function drawRoadPattern(ctx, colors) {
+            ctx.fillStyle = colors[0];
+            ctx.fillRect(0, 0, TILE_SIZE, TILE_SIZE);
+            // 路面纹理
+            ctx.fillStyle = colors[1];
+            for (let i = 0; i < 10; i++) {
+                const x = Math.random() * TILE_SIZE;
+                const y = Math.random() * TILE_SIZE;
+                ctx.fillRect(x, y, 3, 3);
+            }
+        }
+
+        function downloadTile(canvas, name) {
+            const link = document.createElement('a');
+            link.download = `tile_${name}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+
+        function downloadAll() {
+            tiles.forEach((tile, i) => {
+                setTimeout(() => {
+                    downloadTile(tile.canvas, tile.name);
+                }, i * 200);
+            });
+        }
+
+        // 生成所有瓦片
+        const container = document.getElementById('tiles');
+        tileConfigs.forEach(config => {
+            const canvas = createTile(config);
+            tiles.push({ canvas, name: config.name });
+
+            const group = document.createElement('div');
+            group.className = 'tile-group';
+            group.innerHTML = `<h3>${config.label}</h3>`;
+            group.appendChild(canvas);
+            
+            const btn = document.createElement('button');
+            btn.textContent = '下载';
+            btn.onclick = () => downloadTile(canvas, config.name);
+            group.appendChild(btn);
+            
+            container.appendChild(group);
+        });
+    </script>
+</body>
+</html>

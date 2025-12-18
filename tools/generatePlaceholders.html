@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>占位符素材生成器</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            background: #2c2c2c;
+            color: #fff;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        h1 { color: #4CAF50; }
+        .section {
+            background: #3c3c3c;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+        }
+        canvas {
+            border: 2px solid #666;
+            margin: 10px;
+            background: #fff;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 4px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        .preview {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .info {
+            background: #4a4a4a;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎨 占位符素材生成器</h1>
+        <p>这个工具会生成简单的占位符图片，让你可以立即测试游戏。</p>
+        
+        <div class="section">
+            <h2>1. 玩家角色</h2>
+            <div class="info">尺寸: 32x32 | 颜色: 绿色</div>
+            <canvas id="player" width="32" height="32"></canvas>
+            <button onclick="downloadCanvas('player', 'player.png')">下载</button>
+        </div>
+
+        <div class="section">
+            <h2>2. 魂兽</h2>
+            <div class="preview">
+                <div>
+                    <div class="info">火蜥蜴 - 红色</div>
+                    <canvas id="fire_lizard" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('fire_lizard', 'fire_lizard.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">火史莱姆 - 橙色</div>
+                    <canvas id="fire_slime" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('fire_slime', 'fire_slime.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">水蛇 - 蓝色</div>
+                    <canvas id="water_snake" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('water_snake', 'water_snake.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">森林狼 - 绿色</div>
+                    <canvas id="forest_wolf" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('forest_wolf', 'forest_wolf.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">岩龟 - 棕色</div>
+                    <canvas id="rock_turtle" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('rock_turtle', 'rock_turtle.png')">下载</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>3. UI 元素</h2>
+            <div class="preview">
+                <div>
+                    <div class="info">攻击按钮</div>
+                    <canvas id="btn_attack" width="80" height="80"></canvas>
+                    <button onclick="downloadCanvas('btn_attack', 'btn_attack.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">拾取按钮</div>
+                    <canvas id="btn_pickup" width="80" height="80"></canvas>
+                    <button onclick="downloadCanvas('btn_pickup', 'btn_pickup.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">摇杆底座</div>
+                    <canvas id="joystick_base" width="80" height="80"></canvas>
+                    <button onclick="downloadCanvas('joystick_base', 'joystick_base.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">摇杆手柄</div>
+                    <canvas id="joystick_stick" width="40" height="40"></canvas>
+                    <button onclick="downloadCanvas('joystick_stick', 'joystick_stick.png')">下载</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>4. 物品</h2>
+            <div class="preview">
+                <div>
+                    <div class="info">魂环</div>
+                    <canvas id="soul_ring" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('soul_ring', 'soul_ring.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">魂骨</div>
+                    <canvas id="soul_bone" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('soul_bone', 'soul_bone.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">肉</div>
+                    <canvas id="meat" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('meat', 'meat.png')">下载</button>
+                </div>
+                <div>
+                    <div class="info">回血药</div>
+                    <canvas id="health_potion" width="32" height="32"></canvas>
+                    <button onclick="downloadCanvas('health_potion', 'health_potion.png')">下载</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="section">
+            <button onclick="downloadAll()" style="font-size: 18px; padding: 15px 30px;">
+                📦 下载全部素材（ZIP）
+            </button>
+            <p style="color: #aaa;">注意：需要手动点击每个"下载"按钮，或使用浏览器扩展批量下载</p>
+        </div>
+    </div>
+
+    <script>
+        // 绘制玩家
+        function drawPlayer() {
+            const canvas = document.getElementById('player');
+            const ctx = canvas.getContext('2d');
+            
+            // 身体
+            ctx.fillStyle = '#00ff00';
+            ctx.fillRect(8, 8, 16, 20);
+            
+            // 头
+            ctx.fillStyle = '#ffcc99';
+            ctx.fillRect(10, 4, 12, 8);
+            
+            // 眼睛
+            ctx.fillStyle = '#000';
+            ctx.fillRect(12, 6, 2, 2);
+            ctx.fillRect(18, 6, 2, 2);
+        }
+
+        // 绘制魂兽
+        function drawBeast(id, color, shape = 'circle') {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = color;
+            
+            if (shape === 'circle') {
+                ctx.beginPath();
+                ctx.arc(16, 16, 12, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (shape === 'rect') {
+                ctx.fillRect(6, 6, 20, 20);
+            } else if (shape === 'triangle') {
+                ctx.beginPath();
+                ctx.moveTo(16, 4);
+                ctx.lineTo(28, 28);
+                ctx.lineTo(4, 28);
+                ctx.closePath();
+                ctx.fill();
+            }
+            
+            // 眼睛
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(10, 12, 4, 4);
+            ctx.fillRect(18, 12, 4, 4);
+            
+            ctx.fillStyle = '#000';
+            ctx.fillRect(11, 13, 2, 2);
+            ctx.fillRect(19, 13, 2, 2);
+        }
+
+        // 绘制按钮
+        function drawButton(id, color, text) {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            
+            // 圆形按钮
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(40, 40, 35, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 边框
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            
+            // 文字
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 20px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 40, 40);
+        }
+
+        // 绘制摇杆
+        function drawJoystick(id, size, color) {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            const center = size / 2;
+            
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(center, center, center - 5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        // 绘制物品
+        function drawItem(id, color, symbol) {
+            const canvas = document.getElementById(id);
+            const ctx = canvas.getContext('2d');
+            
+            // 背景
+            ctx.fillStyle = color;
+            ctx.fillRect(4, 4, 24, 24);
+            
+            // 边框
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(4, 4, 24, 24);
+            
+            // 符号
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 16px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(symbol, 16, 16);
+        }
+
+        // 下载画布
+        function downloadCanvas(id, filename) {
+            const canvas = document.getElementById(id);
+            const link = document.createElement('a');
+            link.download = filename;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+
+        // 下载全部
+        function downloadAll() {
+            alert('请依次点击每个"下载"按钮保存素材\n\n建议保存到: public/assets/ 对应文件夹');
+        }
+
+        // 初始化
+        window.onload = function() {
+            // 玩家
+            drawPlayer();
+            
+            // 魂兽
+            drawBeast('fire_lizard', '#ff4444', 'circle');
+            drawBeast('fire_slime', '#ff8844', 'circle');
+            drawBeast('water_snake', '#4444ff', 'rect');
+            drawBeast('forest_wolf', '#44ff44', 'triangle');
+            drawBeast('rock_turtle', '#8b7355', 'rect');
+            
+            // 按钮
+            drawButton('btn_attack', '#ff0000', 'ATK');
+            drawButton('btn_pickup', '#ffff00', '拾取');
+            
+            // 摇杆
+            drawJoystick('joystick_base', 80, '#888888');
+            drawJoystick('joystick_stick', 40, '#ffffff');
+            
+            // 物品
+            drawItem('soul_ring', '#9933ff', '○');
+            drawItem('soul_bone', '#ffcc00', '骨');
+            drawItem('meat', '#ff6666', '肉');
+            drawItem('health_potion', '#ff0000', '+');
+        };
+    </script>
+</body>
+</html>
