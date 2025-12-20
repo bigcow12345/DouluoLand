@@ -240,10 +240,10 @@
   "lay": {
     "nickname": "lay",
     "createdAt": "2025-12-19T01:48:07.668Z",
-    "lastLogin": "2025-12-20T05:59:12.506Z",
+    "lastLogin": "2025-12-20T06:07:13.816Z",
     "stats": {
       "level": 25,
-      "exp": 1059,
+      "exp": 1180,
       "maxExp": 2587,
       "hp": 455,
       "maxHp": 455,
@@ -785,6 +785,268 @@
     "position": {
       "x": -167.42395513546083,
       "y": 378.4893778075015
+    }
+  },
+    "tangm": {
+    "nickname": "tangm",
+    "createdAt": "2025-12-19T11:34:36.986Z",
+    "lastLogin": "2025-12-20T06:08:29.789Z",
+    "stats": {
+      "level": 43,
+      "exp": 1709,
+      "maxExp": 19381,
+      "hp": 515,
+      "maxHp": 530,
+      "mp": 530,
+      "maxMp": 530,
+      "defense": 100,
+      "soulSpirit": {
+        "id": "bear",
+        "name": "熊",
+        "type": "beast",
+        "element": "earth",
+        "baseStats": {
+          "attack": 20,
+          "speed": -5,
+          "defense": 20,
+          "hpBonus": 60
+        },
+        "attackRange": 80,
+        "attackType": "melee",
+        "transformBonus": {
+          "defense": 30,
+          "hp": 50
+        },
+        "sprite": "bear_form",
+        "description": "防御型兽武魂，生命值最高但移动速度慢"
+      },
+      "soulRings": [
+        {
+          "level": 16,
+          "element": "wood",
+          "beastId": "forest_wolf",
+          "skill": "利爪突袭"
+        },
+        {
+          "level": 29,
+          "element": "wood",
+          "beastId": "forest_wolf",
+          "skill": "狼嚎"
+        },
+        {
+          "level": 34,
+          "element": "wood",
+          "beastId": "tree_spirit",
+          "skillName": "藤鞭"
+        },
+        {
+          "level": 59,
+          "element": "wood",
+          "beastId": "forest_wolf",
+          "skillName": "群狼战术"
+        }
+      ],
+      "soulBones": {
+        "head": null,
+        "torso": {
+          "level": 16,
+          "boneType": "torso_berserker",
+          "boneName": "狂战躯干骨",
+          "rarity": "epic",
+          "bonus": {
+            "maxHp": 130,
+            "hpRegen": 1
+          },
+          "passive": {
+            "id": "last_stand",
+            "name": "背水一战",
+            "description": "HP低于10%时触发，恢复满状态并全属性+50%持续1分钟，之后全属性-50%持续24小时，冷却24小时",
+            "type": "berserk",
+            "trigger": "on_near_death",
+            "threshold": 0.1,
+            "effect": {
+              "fullRestore": true,
+              "buff": {
+                "allStats": 0.5,
+                "duration": 60000
+              },
+              "debuff": {
+                "allStats": -0.5,
+                "duration": 86400000
+              },
+              "cooldown": 86400000
+            }
+          },
+          "passiveCooldown": 0
+        },
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [
+        {
+          "id": "claw_strike",
+          "name": "利爪突袭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 35,
+          "range": 60,
+          "cooldown": 2000,
+          "visual": "melee",
+          "description": "快速近战攻击",
+          "ringIndex": 0,
+          "beastType": "forest_wolf",
+          "element": "wood"
+        },
+        {
+          "id": "howl",
+          "name": "狼嚎",
+          "type": "buff",
+          "minLevel": 20,
+          "duration": 10000,
+          "range": 0,
+          "effect": {
+            "speed": 30,
+            "attack": 15
+          },
+          "cooldown": 20000,
+          "visual": "aura",
+          "description": "提升速度和攻击力",
+          "ringIndex": 1,
+          "beastType": "forest_wolf",
+          "element": "wood"
+        },
+        {
+          "id": "vine_whip",
+          "name": "藤鞭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 25,
+          "range": 90,
+          "cooldown": 2200,
+          "visual": "projectile",
+          "description": "用藤蔓抽打敌人",
+          "ringIndex": 2,
+          "ringLevel": 34,
+          "beastType": "tree_spirit",
+          "element": "wood"
+        },
+        {
+          "id": "pack_hunt",
+          "name": "群狼战术",
+          "type": "summon",
+          "minLevel": 40,
+          "duration": 15000,
+          "range": 0,
+          "cooldown": 35000,
+          "visual": "summon",
+          "description": "召唤狼群协助战斗",
+          "ringIndex": 3,
+          "ringLevel": 59,
+          "beastType": "forest_wolf",
+          "element": "wood"
+        }
+      ],
+      "training": {
+        "hpDamageAccum": 68723,
+        "hpHealAccum": 15744,
+        "mpUsedAccum": 6200,
+        "mpRegenAccum": 2971,
+        "hpBonus": 245,
+        "mpBonus": 30,
+        "defenseBonus": 100
+      },
+      "attack": 0,
+      "speed": 0
+    },
+    "inventory": {
+      "gold": 4330,
+      "meat": 22,
+      "soulBones": [],
+      "potions": {
+        "health": 19,
+        "mana": 120
+      },
+      "potionLimits": {
+        "health": 120,
+        "mana": 120
+      }
+    },
+    "position": {
+      "x": -3056.4217043263475,
+      "y": 3023.165278778735
+    }
+  },
+  "mmmm": {
+    "nickname": "mmmm",
+    "createdAt": "2025-12-19T14:18:05.365Z",
+    "lastLogin": "2025-12-20T02:36:46.068Z",
+    "stats": {
+      "level": 1,
+      "exp": 0,
+      "maxExp": 100,
+      "hp": 100,
+      "maxHp": 100,
+      "mp": 100,
+      "maxMp": 100,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "bear",
+        "name": "熊",
+        "type": "beast",
+        "element": "earth",
+        "baseStats": {
+          "attack": 20,
+          "speed": -5,
+          "defense": 20,
+          "hpBonus": 60
+        },
+        "attackRange": 80,
+        "attackType": "melee",
+        "transformBonus": {
+          "defense": 30,
+          "hp": 50
+        },
+        "sprite": "bear_form",
+        "description": "防御型兽武魂，生命值最高但移动速度慢"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [],
+      "training": {
+        "hpDamageAccum": 0,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 700,
+      "meat": 0,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -12770.261619087529,
+      "y": 12359.71761908757
     }
   }
 }
