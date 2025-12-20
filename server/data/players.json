@@ -2,15 +2,15 @@
   "33": {
     "nickname": "33",
     "createdAt": "2025-12-16T11:26:08.588Z",
-    "lastLogin": "2025-12-16T11:26:13.422Z",
+    "lastLogin": "2025-12-20T02:16:49.929Z",
     "stats": {
-      "level": 1,
-      "exp": 0,
-      "maxExp": 100,
-      "hp": 100,
-      "maxHp": 100,
-      "mp": 100,
-      "maxMp": 100,
+      "level": 21,
+      "exp": 414,
+      "maxExp": 3000,
+      "hp": 410,
+      "maxHp": 410,
+      "mp": 400,
+      "maxMp": 400,
       "soulSpirit": {
         "id": "hammer",
         "name": "锤",
@@ -27,21 +27,114 @@
         "sprite": "hammer",
         "description": "高攻击力，移动速度最慢"
       },
-      "soulRings": [],
+      "soulRings": [
+        {
+          "level": 19,
+          "element": "wood",
+          "beastId": "tree_spirit",
+          "skill": "自然治愈"
+        },
+        {
+          "level": 59,
+          "element": "earth",
+          "beastId": "iron_golem",
+          "skillName": "铁拳"
+        }
+      ],
       "soulBones": {
         "head": null,
         "torso": null,
-        "leftArm": null,
-        "rightArm": null,
+        "leftArm": {
+          "level": 10,
+          "rarity": "common",
+          "bonus": {
+            "attack": 23,
+            "skillDamage": 0
+          },
+          "passive": null,
+          "passiveCooldown": 0
+        },
+        "rightArm": {
+          "level": 10,
+          "rarity": "common",
+          "bonus": {
+            "attack": 29,
+            "critRate": 0
+          },
+          "passive": null,
+          "passiveCooldown": 0
+        },
         "leftLeg": null,
-        "rightLeg": null
+        "rightLeg": {
+          "level": 100,
+          "rarity": "common",
+          "bonus": {
+            "speed": 74,
+            "attackSpeed": 0
+          },
+          "passive": null,
+          "passiveCooldown": 0
+        }
       },
-      "skills": []
+      "skills": [
+        {
+          "id": "vine_whip",
+          "name": "藤鞭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 25,
+          "range": 90,
+          "cooldown": 2200,
+          "visual": "projectile",
+          "description": "用藤蔓抽打敌人",
+          "ringIndex": 0,
+          "beastType": "tree_spirit",
+          "element": "wood"
+        },
+        {
+          "id": "iron_fist",
+          "name": "铁拳",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 40,
+          "range": 60,
+          "cooldown": 2500,
+          "visual": "melee",
+          "description": "重拳攻击敌人",
+          "ringIndex": 1,
+          "ringLevel": 59,
+          "beastType": "iron_golem",
+          "element": "earth"
+        }
+      ],
+      "training": {
+        "hpDamageAccum": 601,
+        "hpHealAccum": 510,
+        "mpUsedAccum": 380,
+        "mpRegenAccum": 176,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      },
+      "defense": 0,
+      "speed": 74,
+      "attack": 52
     },
     "inventory": {
-      "gold": 100,
-      "meat": 0,
-      "soulBones": [],
+      "gold": 9910499,
+      "meat": 76,
+      "soulBones": [
+        {
+          "part": "rightLeg",
+          "rarity": "common",
+          "level": 10
+        },
+        {
+          "part": "rightLeg",
+          "rarity": "common",
+          "level": 10
+        }
+      ],
       "potions": {
         "health": 0,
         "mana": 0
@@ -52,17 +145,17 @@
       }
     },
     "position": {
-      "x": -35.29178423939269,
-      "y": -311.2636404560264
+      "x": 32.14552865360413,
+      "y": -8.258852954340679
     }
   },
   "赖啊火": {
     "nickname": "赖啊火",
     "createdAt": "2025-12-16T05:45:02.039Z",
-    "lastLogin": "2025-12-16T05:54:25.855Z",
+    "lastLogin": "2025-12-19T07:17:40.379Z",
     "stats": {
       "level": 16,
-      "exp": 77,
+      "exp": 486,
       "maxExp": 1135,
       "hp": 310,
       "maxHp": 310,
@@ -114,28 +207,22 @@
           "beastType": "forest_wolf",
           "element": "wood"
         }
-      ]
+      ],
+      "training": {
+        "hpDamageAccum": 0,
+        "hpHealAccum": 0,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      },
+      "defense": 0
     },
     "inventory": {
-      "gold": 100,
-      "meat": 3,
-      "soulBones": [
-        {
-          "part": "rightLeg",
-          "skill": "力量提升",
-          "level": 10
-        },
-        {
-          "part": "rightArm",
-          "skill": "力量提升",
-          "level": 10
-        },
-        {
-          "part": "leftArm",
-          "skill": "力量提升",
-          "level": 10
-        }
-      ],
+      "gold": 19400,
+      "meat": 4,
+      "soulBones": [],
       "potions": {
         "health": 0,
         "mana": 0
@@ -146,117 +233,55 @@
       }
     },
     "position": {
-      "x": 152.05932428818622,
-      "y": 681.2373719419148
-    }
-  },
-  "赖小火": {
-    "nickname": "赖小火",
-    "createdAt": "2025-12-16T05:54:33.223Z",
-    "lastLogin": "2025-12-16T05:55:35.381Z",
-    "stats": {
-      "level": 12,
-      "exp": 1182,
-      "maxExp": 2553,
-      "hp": 260,
-      "maxHp": 260,
-      "mp": 180,
-      "maxMp": 180,
-      "soulSpirit": {
-        "id": "bear",
-        "name": "熊",
-        "type": "beast",
-        "element": "earth",
-        "baseStats": {
-          "attack": 20,
-          "speed": -5,
-          "defense": 20,
-          "hpBonus": 60
-        },
-        "attackRange": 80,
-        "attackType": "melee",
-        "transformBonus": {
-          "defense": 30,
-          "hp": 50
-        },
-        "sprite": "bear_form",
-        "description": "防御型兽武魂，生命值最高但移动速度慢"
-      },
-      "soulRings": [],
-      "soulBones": {
-        "head": null,
-        "torso": null,
-        "leftArm": null,
-        "rightArm": null,
-        "leftLeg": null,
-        "rightLeg": null
-      },
-      "skills": []
-    },
-    "inventory": {
-      "gold": 100,
-      "meat": 2,
-      "soulBones": [
-        {
-          "part": "rightLeg",
-          "skill": "力量提升",
-          "level": 10
-        },
-        {
-          "part": "torso",
-          "skill": "力量提升",
-          "level": 10
-        }
-      ],
-      "potions": {
-        "health": 0,
-        "mana": 0
-      },
-      "potionLimits": {
-        "health": 10,
-        "mana": 10
-      }
-    },
-    "position": {
-      "x": -596.9860077029031,
-      "y": 426.5885865070878
+      "x": 228.79138189756114,
+      "y": 359.69851221849575
     }
   },
   "lay": {
     "nickname": "lay",
-    "createdAt": "2025-12-18T02:14:41.543Z",
-    "lastLogin": "2025-12-18T06:06:05.124Z",
+    "createdAt": "2025-12-19T01:48:07.668Z",
+    "lastLogin": "2025-12-20T05:49:12.506Z",
     "stats": {
-      "level": 13,
-      "exp": 233,
-      "maxExp": 1500,
-      "hp": 230,
-      "maxHp": 230,
-      "mp": 230,
-      "maxMp": 230,
-      "defense": 0,
+      "level": 25,
+      "exp": 909,
+      "maxExp": 2587,
+      "hp": 455,
+      "maxHp": 455,
+      "mp": 350,
+      "maxMp": 350,
+      "defense": 148,
       "soulSpirit": {
-        "id": "bow",
-        "name": "弓",
-        "type": "weapon",
+        "id": "wolf",
+        "name": "狼",
+        "type": "beast",
         "element": "wood",
         "baseStats": {
-          "attack": 10,
-          "speed": 5,
-          "defense": 3,
-          "hpBonus": 0
+          "attack": 18,
+          "speed": 25,
+          "defense": 8,
+          "hpBonus": 30
         },
-        "attackRange": 250,
-        "attackType": "ranged",
-        "sprite": "bow",
-        "description": "远程武器，攻击力最低但可以远距离攻击"
+        "attackRange": 70,
+        "attackType": "melee",
+        "transformBonus": {
+          "speedPercent": 30,
+          "attackPercent": 15
+        },
+        "sprite": "wolf_form",
+        "description": "速度型兽武魂，移动速度最快"
       },
       "soulRings": [
         {
-          "level": 10,
+          "level": 14,
           "element": "wood",
           "beastId": "tree_spirit",
           "skill": "藤鞭"
+        },
+        {
+          "level": 29,
+          "element": "wood",
+          "beastId": "forest_wolf",
+          "skillName": "利爪突袭"
         }
       ],
       "soulBones": {
@@ -281,21 +306,38 @@
           "ringIndex": 0,
           "beastType": "tree_spirit",
           "element": "wood"
+        },
+        {
+          "id": "claw_strike",
+          "name": "利爪突袭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 35,
+          "range": 60,
+          "cooldown": 2000,
+          "visual": "melee",
+          "description": "快速近战攻击",
+          "ringIndex": 1,
+          "ringLevel": 29,
+          "beastType": "forest_wolf",
+          "element": "wood"
         }
       ],
       "training": {
-        "hpDamageAccum": 0,
-        "hpHealAccum": 273,
-        "mpUsedAccum": 100,
-        "mpRegenAccum": 70,
-        "hpBonus": 0,
+        "hpDamageAccum": 397772,
+        "hpHealAccum": 3613,
+        "mpUsedAccum": 1550,
+        "mpRegenAccum": 1459,
+        "hpBonus": 35,
         "mpBonus": 0,
-        "defenseBonus": 0
-      }
+        "defenseBonus": 100
+      },
+      "attack": 95,
+      "speed": 25
     },
     "inventory": {
-      "gold": 100,
-      "meat": 6,
+      "gold": 200,
+      "meat": 34,
       "soulBones": [],
       "potions": {
         "health": 0,
@@ -307,8 +349,442 @@
       }
     },
     "position": {
-      "x": 11.092146378313355,
-      "y": -241.81842525606407
+      "x": 220.7133308273898,
+      "y": -316.3500082879942
+    }
+  },
+  "boss": {
+    "nickname": "boss",
+    "createdAt": "2025-12-19T02:13:31.946Z",
+    "lastLogin": "2025-12-20T05:45:07.733Z",
+    "stats": {
+      "level": 102,
+      "exp": 11020,
+      "maxExp": 22500,
+      "hp": 2260,
+      "maxHp": 2260,
+      "mp": 1600,
+      "maxMp": 1600,
+      "defense": 274,
+      "soulSpirit": {
+        "id": "tiger",
+        "name": "虎",
+        "type": "beast",
+        "element": "fire",
+        "baseStats": {
+          "attack": 22,
+          "speed": 15,
+          "defense": 10,
+          "hpBonus": 40
+        },
+        "attackRange": 75,
+        "attackType": "melee",
+        "transformBonus": {
+          "attackPercent": 25,
+          "defensePercent": 10
+        },
+        "sprite": "tiger_form",
+        "description": "攻击型兽武魂，爆发力强"
+      },
+      "soulRings": [
+        {
+          "level": 9,
+          "element": "wood",
+          "beastId": "tree_spirit",
+          "skill": "藤鞭"
+        },
+        {
+          "level": 25,
+          "element": "wood",
+          "beastId": "forest_wolf",
+          "skill": "利爪突袭"
+        },
+        {
+          "level": 33,
+          "element": "earth",
+          "beastId": "iron_golem",
+          "skill": "金属护甲"
+        },
+        {
+          "level": 42,
+          "element": "earth",
+          "beastId": "rock_turtle",
+          "skill": "地震"
+        },
+        {
+          "level": 54,
+          "element": "fire",
+          "beastId": "fire_slime",
+          "skill": "分裂"
+        },
+        {
+          "level": 60,
+          "element": "water",
+          "beastId": "water_snake",
+          "skill": "毒咬"
+        },
+        {
+          "level": 71,
+          "element": "water",
+          "beastId": "piranha",
+          "skill": "流血伤口"
+        },
+        {
+          "level": 80,
+          "element": "water",
+          "beastId": "water_snake",
+          "skill": "毒咬"
+        },
+        {
+          "level": 92,
+          "element": "water",
+          "beastId": "water_snake",
+          "skill": "水流喷射"
+        },
+        {
+          "level": 100,
+          "element": "water",
+          "beastId": "deep_whale",
+          "skill": "巨鲸冲撞"
+        }
+      ],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [
+        {
+          "id": "vine_whip",
+          "name": "藤鞭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 25,
+          "range": 90,
+          "cooldown": 2200,
+          "visual": "projectile",
+          "description": "用藤蔓抽打敌人",
+          "ringIndex": 0,
+          "beastType": "tree_spirit",
+          "element": "wood"
+        },
+        {
+          "id": "claw_strike",
+          "name": "利爪突袭",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 35,
+          "range": 60,
+          "cooldown": 2000,
+          "visual": "melee",
+          "description": "快速近战攻击",
+          "ringIndex": 1,
+          "beastType": "forest_wolf",
+          "element": "wood"
+        },
+        {
+          "id": "iron_fist",
+          "name": "铁拳",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 40,
+          "range": 60,
+          "cooldown": 2500,
+          "visual": "melee",
+          "description": "重拳攻击敌人",
+          "ringIndex": 2,
+          "beastType": "iron_golem",
+          "element": "earth"
+        },
+        {
+          "id": "rock_throw",
+          "name": "投石",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 30,
+          "range": 100,
+          "cooldown": 3500,
+          "visual": "projectile",
+          "description": "投掷岩石攻击",
+          "ringIndex": 3,
+          "beastType": "rock_turtle",
+          "element": "earth"
+        },
+        {
+          "id": "fire_ball",
+          "name": "火球术",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 25,
+          "range": 120,
+          "cooldown": 2500,
+          "visual": "projectile",
+          "description": "发射火球攻击敌人",
+          "ringIndex": 4,
+          "beastType": "fire_slime",
+          "element": "fire"
+        },
+        {
+          "id": "water_jet",
+          "name": "水流喷射",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 28,
+          "range": 110,
+          "cooldown": 2800,
+          "visual": "projectile",
+          "description": "高压水流攻击",
+          "ringIndex": 5,
+          "beastType": "water_snake",
+          "element": "water"
+        },
+        {
+          "id": "sharp_bite",
+          "name": "利齿撕咬",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 35,
+          "range": 40,
+          "cooldown": 1800,
+          "visual": "melee",
+          "description": "快速撕咬敌人",
+          "ringIndex": 6,
+          "beastType": "piranha",
+          "element": "water"
+        },
+        {
+          "id": "poison_bite",
+          "name": "毒咬",
+          "type": "attack",
+          "minLevel": 25,
+          "damage": 20,
+          "dot": {
+            "damage": 5,
+            "duration": 8000
+          },
+          "range": 50,
+          "cooldown": 5000,
+          "visual": "melee",
+          "description": "咬击并施加毒素",
+          "ringIndex": 7,
+          "beastType": "water_snake",
+          "element": "water"
+        },
+        {
+          "id": "water_heal",
+          "name": "水之治愈",
+          "type": "heal",
+          "minLevel": 45,
+          "heal": 50,
+          "range": 0,
+          "cooldown": 20000,
+          "visual": "heal",
+          "description": "恢复50点生命值",
+          "ringIndex": 8,
+          "beastType": "water_snake",
+          "element": "water"
+        },
+        {
+          "id": "tsunami",
+          "name": "海啸",
+          "type": "attack",
+          "minLevel": 1,
+          "damage": 120,
+          "range": 300,
+          "aoe": true,
+          "aoeRadius": 250,
+          "knockback": true,
+          "cooldown": 8000,
+          "visual": "wave",
+          "description": "掀起巨浪攻击所有敌人",
+          "ringIndex": 9,
+          "beastType": "deep_whale",
+          "element": "water"
+        }
+      ],
+      "training": {
+        "hpDamageAccum": 24864,
+        "hpHealAccum": 154325,
+        "mpUsedAccum": 6970,
+        "mpRegenAccum": 5255,
+        "hpBonus": 400,
+        "mpBonus": 110,
+        "defenseBonus": 48
+      },
+      "attack": 419,
+      "speed": 15
+    },
+    "inventory": {
+      "gold": 125989,
+      "meat": 329,
+      "soulBones": [
+        {
+          "part": "torso",
+          "boneType": "torso_berserker",
+          "boneName": "狂战躯干骨",
+          "rarity": "epic",
+          "passive": {
+            "id": "last_stand",
+            "name": "背水一战",
+            "description": "HP低于10%时触发，恢复满状态并全属性+50%持续1分钟，之后全属性-50%持续24小时，冷却24小时",
+            "type": "berserk",
+            "trigger": "on_near_death",
+            "threshold": 0.1,
+            "effect": {
+              "fullRestore": true,
+              "buff": {
+                "allStats": 0.5,
+                "duration": 60000
+              },
+              "debuff": {
+                "allStats": -0.5,
+                "duration": 86400000
+              },
+              "cooldown": 86400000
+            }
+          },
+          "level": 99
+        },
+        {
+          "part": "leftArm",
+          "boneType": "leftArm_vampire",
+          "boneName": "嗜血左臂骨",
+          "rarity": "rare",
+          "passive": {
+            "id": "life_steal",
+            "name": "生命汲取",
+            "description": "攻击时恢复造成伤害的15%为自身HP",
+            "type": "lifesteal",
+            "trigger": "on_attack",
+            "effect": {
+              "healPercent": 0.15
+            }
+          },
+          "level": 99
+        },
+        {
+          "part": "rightArm",
+          "boneType": "rightArm_critical",
+          "boneName": "致命右臂骨",
+          "rarity": "epic",
+          "passive": {
+            "id": "deadly_strike",
+            "name": "致命一击",
+            "description": "暴击伤害提升50%，暴击时有30%概率重置技能冷却",
+            "type": "critical",
+            "trigger": "on_crit",
+            "effect": {
+              "critDamageBonus": 0.5,
+              "resetCooldownChance": 0.3
+            }
+          },
+          "level": 94
+        },
+        {
+          "part": "leftLeg",
+          "boneType": "leftLeg_shadow",
+          "boneName": "暗影左腿骨",
+          "rarity": "rare",
+          "passive": {
+            "id": "shadow_step",
+            "name": "暗影步",
+            "description": "闪避成功后获得2秒隐身，下次攻击伤害+50%",
+            "type": "stealth",
+            "trigger": "on_dodge",
+            "effect": {
+              "invisibleDuration": 2000,
+              "nextAttackBonus": 0.5
+            }
+          },
+          "level": 86
+        }
+      ],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": 16.249952826732574,
+      "y": -201.2469736512505
+    }
+  },
+  "赖小火": {
+    "nickname": "赖小火",
+    "createdAt": "2025-12-19T07:20:29.411Z",
+    "lastLogin": "2025-12-19T08:13:01.408Z",
+    "stats": {
+      "level": 4,
+      "exp": 101,
+      "maxExp": 2025,
+      "hp": 140,
+      "maxHp": 140,
+      "mp": 140,
+      "maxMp": 140,
+      "defense": 0,
+      "soulSpirit": {
+        "id": "bow",
+        "name": "弓",
+        "type": "weapon",
+        "element": "wood",
+        "baseStats": {
+          "attack": 5,
+          "speed": 5,
+          "defense": 3,
+          "hpBonus": 0
+        },
+        "attackRange": 200,
+        "attackType": "ranged",
+        "transformBonus": {
+          "defense": 30,
+          "hp": 50
+        },
+        "sprite": "bow",
+        "description": "远程武器，攻击力最低但可以远距离攻击"
+      },
+      "soulRings": [],
+      "soulBones": {
+        "head": null,
+        "torso": null,
+        "leftArm": null,
+        "rightArm": null,
+        "leftLeg": null,
+        "rightLeg": null
+      },
+      "skills": [],
+      "training": {
+        "hpDamageAccum": 0,
+        "hpHealAccum": 279,
+        "mpUsedAccum": 0,
+        "mpRegenAccum": 0,
+        "hpBonus": 0,
+        "mpBonus": 0,
+        "defenseBonus": 0
+      }
+    },
+    "inventory": {
+      "gold": 100,
+      "meat": 20,
+      "soulBones": [],
+      "potions": {
+        "health": 0,
+        "mana": 0
+      },
+      "potionLimits": {
+        "health": 10,
+        "mana": 10
+      }
+    },
+    "position": {
+      "x": -167.42395513546083,
+      "y": 378.4893778075015
     }
   }
 }

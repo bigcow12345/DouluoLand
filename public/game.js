@@ -50,7 +50,27 @@ let skillReadyIndicator = null; // 技能准备指示器
 let isControlled = false; // 是否被控制（禁锢/眩晕）
 let isTraining = false; // 是否正在修炼
 let trainingEffect = null; // 修炼特效
+let isTransformed = false; // 是否处于变身状态
+let transformEffect = null; // 变身特效
+let transformBtn = null; // 变身按钮
 let controlEndTime = 0;   // 控制结束时间
+
+// 手柄控制
+let gamepadConnected = false;
+let gamepadIndex = null;
+let lastGamepadAttack = 0;
+let lastGamepadSkill = 0;
+let gamepadAimAngle = 0; // 手柄瞄准角度
+let gamepadAiming = false; // 是否正在用右摇杆瞄准
+let gamepadSelectedSkill = 0; // 当前选中的技能索引
+let gamepadSkillHighlight = null; // 技能高亮指示器
+let gamepadInventoryCursor = { x: 0, y: 0 }; // 背包光标位置
+let gamepadInventoryHighlight = null; // 背包高亮指示器
+let lastDpadPress = 0; // 上次方向键按下时间
+let lastButtonPress = {}; // 按钮防抖
+
+// 键盘控制
+let keysPressed = { w: false, a: false, s: false, d: false };
 
 // UI元素
 let uiText = null;
@@ -77,6 +97,43 @@ let mapBtn = null;           // 地图按钮
 let mapPanel = null;         // 地图面板
 let mapPlayerMarker = null;  // 玩家位置标记
 let mapVisible = false;      // 地图是否显示
+
+// 濒死/救援系统
+let isDying = false;         // 是否处于濒死状态
+let dyingUI = null;          // 濒死UI容器
+let sosMarkers = {};         // SOS标记 { playerId: { marker, x, y, nickname } }
+let rescueBtn = null;        // 救援按钮
+let nearbyDyingPlayer = null; // 附近的濒死玩家ID
+
+// 凝魂丹系统
+let playerAbsorbPillCount = 0; // 当前服用的凝魂丹数量
+
+// 交易系统
+let tradePanel = null;           // 交易面板
+let tradeTargetId = null;        // 交易对象ID
+let tradeTargetNickname = null;  // 交易对象昵称
+let tradeState = null;           // 交易状态: null, 'pending', 'trading'
+let myTradeOffer = { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] };
+let theirTradeOffer = { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] };
+let myTradeConfirmed = false;
+let theirTradeConfirmed = false;
+let tradeRequestPanel = null;    // 交易请求弹窗
+let nearbyPlayerForTrade = null; // 附近可交易的玩家
+let tradeBtn = null;             // 交易按钮
+
+// 竞技场系统
+let inArena = false;             // 是否在竞技场中
+let arenaRoomId = null;          // 竞技场房间ID
+let arenaTeam = null;            // 所在队伍 'red' | 'blue'
+let arenaIsHost = false;         // 是否是房主
+let arenaState = 'waiting';      // 竞技场状态 'waiting' | 'fighting' | 'ended'
+let arenaPanel = null;           // 竞技场大厅面板
+let arenaPlayers = {};           // 竞技场内玩家状态
+let arenaMap = null;             // 竞技场地图配置
+let arenaEnterBtn = null;        // 进入竞技场按钮
+let arenaRecordsBtn = null;      // 查看战绩按钮
+let arenaRecordsPanel = null;    // 战绩面板
+let arenaInvitePanel = null;     // 邀请弹窗
 
 // 玩家背包
 let playerInventory = {
@@ -356,6 +413,12 @@ function preload() {
     this.load.image('weapon_staff', '/assets/weapons/staff.png' + v);
     this.load.image('weapon_bow', '/assets/weapons/bow.png' + v);
     
+    // 加载兽武魂大头照（变身用）
+    this.load.image('beast_wolf', '/assets/soul_beast/wolf.png' + v);
+    this.load.image('beast_tiger', '/assets/soul_beast/tiger.png' + v);
+    this.load.image('beast_bear', '/assets/soul_beast/bear.png' + v);
+    this.load.image('beast_dragon', '/assets/soul_beast/dragon.png' + v);
+    
     // 加载特效素材（如果有的话，没有就用代码生成）
     // this.load.image('attack_effect', '/assets/effects/attack.png');
     
@@ -457,12 +520,19 @@ function repositionUI(scene) {
         const skillBarBottomY = height - 60;
         
         skillButtons.forEach((btn, i) => {
+            const row = Math.floor(i / skillsPerRow);
+            const col = i % skillsPerRow;
+            const newX = skillBarStartX + col * (skillSize + skillGap) + skillSize / 2;
+            const newY = skillBarBottomY - row * (skillSize + rowGap) - skillSize / 2;
+            
             if (btn.container) {
-                const row = Math.floor(i / skillsPerRow);
-                const col = i % skillsPerRow;
-                
-                btn.container.x = skillBarStartX + col * (skillSize + skillGap) + skillSize / 2;
-                btn.container.y = skillBarBottomY - row * (skillSize + rowGap) - skillSize / 2;
+                btn.container.x = newX;
+                btn.container.y = newY;
+            }
+            // 同步更新hitArea位置
+            if (btn.hitArea) {
+                btn.hitArea.x = newX;
+                btn.hitArea.y = newY;
             }
         });
     }
@@ -515,6 +585,16 @@ function create() {
        魂环吸收按钮
     ========================= */
     createAbsorbButton(this);
+    
+    /* =========================
+       手柄支持初始化
+    ========================= */
+    initGamepad();
+    
+    /* =========================
+       键盘控制初始化
+    ========================= */
+    initKeyboardControls();
 }
 
 /* =========================
@@ -640,51 +720,56 @@ function createInventoryPanel(scene) {
     }).setOrigin(0, 0);
     yOffset += 30;
     
-    // 魂环
+    // 魂环和已装备魂骨并排显示
     const ringCount = playerStats.soulRings ? playerStats.soulRings.length : 0;
     const ringsTitle = scene.add.text(leftX, yOffset, `魂环 (${ringCount}/10):`, {
         fontSize: '16px',
         fill: '#aa00ff'
     }).setOrigin(0, 0);
-    yOffset += 25;
     
-    const ringsText = scene.add.text(leftX + 10, yOffset, 
-        ringCount > 0 ? 
-            playerStats.soulRings.map((r, i) => `  ${i+1}. ${r.level}年 ${r.element}属性`).join('\n') :
-            '  无',
-        {
-            fontSize: '12px',
-            fill: '#ccc',
-            wordWrap: { width: panelWidth/2 - 40 }
-        }
-    ).setOrigin(0, 0);
-    yOffset += Math.max(25, ringCount * 18);
-    
-    // 魂骨（已装备）
-    const equippedBonesTitle = scene.add.text(leftX, yOffset, '已装备魂骨:', {
+    // 已装备魂骨标题（在魂环右边）
+    const partNames = { head: '头骨', torso: '躯干', leftArm: '左臂', rightArm: '右臂', leftLeg: '左腿', rightLeg: '右腿' };
+    const equippedBonesTitle = scene.add.text(leftX + 160, yOffset, '已装备魂骨:', {
         fontSize: '16px',
         fill: '#ff8800'
     }).setOrigin(0, 0);
     yOffset += 25;
     
-    const partNames = { head: '头骨', torso: '躯干', leftArm: '左臂', rightArm: '右臂', leftLeg: '左腿', rightLeg: '右腿' };
+    // 魂环列表
+    const ringsText = scene.add.text(leftX + 10, yOffset, 
+        ringCount > 0 ? 
+            playerStats.soulRings.map((r, i) => `${i+1}. ${r.level}年 ${r.skillName || r.element}`).join('\n') :
+            '无',
+        {
+            fontSize: '12px',
+            fill: '#ccc',
+            lineSpacing: 4
+        }
+    ).setOrigin(0, 0);
+    
+    // 已装备魂骨列表（在魂环右边）
     const equippedBones = [];
     for (let part in playerStats.soulBones) {
         if (playerStats.soulBones[part]) {
             const bone = playerStats.soulBones[part];
             const boneName = bone.boneName || partNames[part];
-            const passiveName = bone.passive ? bone.passive.name : '无';
-            equippedBones.push(`  ${partNames[part]}: ${boneName}\n    被动: ${passiveName}`);
+            equippedBones.push(`${partNames[part]}: ${boneName}`);
         }
     }
     
-    const equippedBonesText = scene.add.text(leftX + 10, yOffset, 
-        equippedBones.length > 0 ? equippedBones.join('\n') : '  无',
+    const equippedBonesText = scene.add.text(leftX + 170, yOffset, 
+        equippedBones.length > 0 ? equippedBones.join('\n') : '无',
         {
             fontSize: '12px',
-            fill: '#ccc'
+            fill: '#ccc',
+            lineSpacing: 4
         }
     ).setOrigin(0, 0);
+    
+    // 计算两列中较高的那个来确定下一行位置
+    const ringHeight = Math.max(25, ringCount * 18);
+    const boneHeight = Math.max(25, equippedBones.length * 18);
+    yOffset += Math.max(ringHeight, boneHeight) + 10;
     
     // === 右侧：物品信息 ===
     const rightX = 20;
@@ -995,8 +1080,8 @@ function updateInventoryPanel() {
         const ringCount = playerStats.soulRings ? playerStats.soulRings.length : 0;
         inventoryPanel.ringsText.setText(
             ringCount > 0 ? 
-                playerStats.soulRings.map((r, i) => `  ${i+1}. ${r.level}年 ${r.element}属性`).join('\n') :
-                '  无'
+                playerStats.soulRings.map((r, i) => `${i+1}. ${r.level}年 ${r.skillName || r.element}`).join('\n') :
+                '无'
         );
     }
     if (inventoryPanel.equippedBonesText) {
@@ -1006,12 +1091,11 @@ function updateInventoryPanel() {
             if (playerStats.soulBones[part]) {
                 const bone = playerStats.soulBones[part];
                 const boneName = bone.boneName || partNames[part];
-                const passiveName = bone.passive ? bone.passive.name : '无';
-                equippedBones.push(`  ${partNames[part]}: ${boneName}\n    被动: ${passiveName}`);
+                equippedBones.push(`${partNames[part]}: ${boneName}`);
             }
         }
         inventoryPanel.equippedBonesText.setText(
-            equippedBones.length > 0 ? equippedBones.join('\n') : '  无'
+            equippedBones.length > 0 ? equippedBones.join('\n') : '无'
         );
     }
     
@@ -1203,16 +1287,24 @@ function updateShopBonesList(bones) {
     }
     
     // 创建魂骨购买按钮 - 显示在右侧
+    const partNames = { head: '头骨', torso: '躯干骨', leftArm: '左臂骨', rightArm: '右臂骨', leftLeg: '左腿骨', rightLeg: '右腿骨' };
+    const rarityColors = { common: '#fff', rare: '#4444ff', epic: '#aa44ff', legendary: '#ffaa00' };
+    
     bones.forEach((bone, index) => {
         const price = calculateBonePrice(bone);
+        const boneName = bone.boneName || partNames[bone.part] || bone.part;
+        const partName = partNames[bone.part] || bone.part;
+        const rarityColor = rarityColors[bone.rarity] || '#fff';
+        const passiveText = bone.passive ? ` [${bone.passive.name}]` : '';
+        
         const btn = currentScene.add.text(
             panelX + 20, 
             panelY - panelHeight/2 + 160 + index * 30, 
-            `${bone.part} Lv${bone.level} - ${price}💰`, 
+            `${partName}: ${boneName} Lv${bone.level}${passiveText} - ${price}💰`, 
             {
                 fontSize: '14px',
-                fill: '#fff',
-                backgroundColor: '#ff8800',
+                fill: rarityColor,
+                backgroundColor: '#333',
                 padding: { x: 8, y: 4 }
             }
         )
@@ -1307,10 +1399,11 @@ function createShopPanel(scene) {
     
     // 购买按钮（在容器外创建，使用绝对坐标）
     const buyItems = [
-        { id: 'health_potion', name: '回血药', price: 50, y: 130 },
-        { id: 'mana_potion', name: '回蓝药', price: 50, y: 170 },
-        { id: 'expand_health_potion', name: '扩充回血药上限+5', price: 200, y: 210 },
-        { id: 'expand_mana_potion', name: '扩充回蓝药上限+5', price: 200, y: 250 }
+        { id: 'health_potion', name: '回血药', price: 30, y: 130 },
+        { id: 'mana_potion', name: '回蓝药', price: 30, y: 165 },
+        { id: 'absorb_pill', name: '凝魂丹(提高吸收率)', price: 200, y: 200 },
+        { id: 'expand_health_potion', name: '扩充回血药上限+5', price: 200, y: 235 },
+        { id: 'expand_mana_potion', name: '扩充回蓝药上限+5', price: 200, y: 270 }
     ];
     
     const buyButtons = [];
@@ -1472,12 +1565,21 @@ function update(time, delta) {
         }
     }
 
-    // 本地移动（被控制或修炼时禁止移动）
-    const canMove = !isControlled && !isTraining;
+    // 处理手柄输入
+    handleGamepadInput();
+    
+    // 处理键盘输入
+    handleKeyboardInput();
+    
+    // 本地移动（被控制、修炼或濒死时禁止移动）
+    const canMove = !isControlled && !isTraining && !isDying;
     const isMoving = canMove && (moveDir.x !== 0 || moveDir.y !== 0);
     
     // 更新修炼特效位置
     updateTrainingEffectPosition();
+    
+    // 更新变身特效位置
+    updateTransformEffectPosition();
     
     if (canMove) {
         player.x += moveDir.x * SPEED * dt;
@@ -1538,17 +1640,31 @@ function update(time, delta) {
     // 发送给服务器（20 次/秒）
     if (time - lastSendTime > 50 && (moveDir.x !== 0 || moveDir.y !== 0)) {
         if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({
-                type: "move",
-                x: player.x,
-                y: player.y
-            }));
+            // 竞技场内发送竞技场移动消息
+            if (inArena && arenaState === 'fighting') {
+                socket.send(JSON.stringify({
+                    type: "arena_move",
+                    x: player.x,
+                    y: player.y
+                }));
+            } else {
+                socket.send(JSON.stringify({
+                    type: "move",
+                    x: player.x,
+                    y: player.y
+                }));
+            }
             lastSendTime = time;
         }
     }
 
     // 更新 UI
     updateUI();
+    
+    // 更新竞技场
+    if (inArena && arenaState === 'fighting') {
+        updateArena();
+    }
     
     // 更新技能冷却显示
     if (skillButtons.length > 0) {
@@ -1573,18 +1689,37 @@ function update(time, delta) {
     if (mapVisible) {
         updateMapPlayerPosition();
     }
+    
+    // 检查附近是否有濒死玩家（用于显示救援按钮）
+    checkNearbyDyingPlayers();
+    
+    // 检查附近是否有可交易的玩家
+    checkNearbyPlayersForTrade();
+    
+    // 检查是否靠近竞技场入口（不在竞技场时）
+    if (!inArena) {
+        checkArenaEntrance();
+    }
 }
 
 /* =========================
    WebSocket 连接与断线重连
 ========================= */
 function connectWebSocket() {
-    // 自动检测连接地址：本地开发用 ws，生产环境用 wss
-    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname.startsWith('192.168');
+    // 自动检测连接地址
+    // 本地开发：使用当前页面的主机名 + 游戏服务器端口3001
+    // 生产环境（Render等）：使用同一个端口（HTTP和WS共用）
+    const isLocal = window.location.port === '8080' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
     const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = isLocal 
-        ? 'ws://192.168.1.6:3001'  // 本地开发
-        : `${wsProtocol}//${window.location.host}`;  // 生产环境
+    
+    let wsUrl;
+    if (isLocal) {
+        // 本地开发：HTTP在8080，WebSocket在3001
+        wsUrl = `ws://${window.location.hostname}:3001`;
+    } else {
+        // 生产环境：HTTP和WebSocket共用同一端口
+        wsUrl = `${wsProtocol}//${window.location.host}`;
+    }
     
     console.log('[WS] 连接到:', wsUrl);
     socket = new WebSocket(wsUrl);
@@ -1667,6 +1802,11 @@ function connectWebSocket() {
             if (playerStats.soulSpirit) {
                 showFloatingText(players[playerId].x, players[playerId].y - 60, 
                     `武魂: ${playerStats.soulSpirit.name}`, 0xffaa00);
+                
+                // 如果是兽武魂，显示变身按钮
+                if (playerStats.soulSpirit.type === 'beast' && transformBtn) {
+                    transformBtn.setVisible(true);
+                }
             }
             
             // 初始化技能UI
@@ -1717,6 +1857,11 @@ function connectWebSocket() {
                 if (data.ringsDisplayed && data.soulRings && data.soulRings.length > 0) {
                     showRingsForOtherPlayer(data.id, data.soulRings);
                 }
+                
+                // 如果该玩家正在修炼，为其创建修炼特效
+                if (data.isTraining) {
+                    createTrainingEffectForPlayer(players[data.id]);
+                }
             }
         }
         
@@ -1764,10 +1909,31 @@ function connectWebSocket() {
                 if (players[data.id].nicknameText) {
                     players[data.id].nicknameText.destroy();
                 }
+                // 销毁修炼特效
+                if (players[data.id].trainingEffect) {
+                    players[data.id].trainingEffect.destroy();
+                }
                 // 销毁该玩家的魂环
                 hideRingsForOtherPlayer(data.id);
                 players[data.id].destroy();
                 delete players[data.id];
+            }
+        }
+        
+        // 其他玩家修炼状态变化
+        if (data.type === "player_training") {
+            const otherPlayer = players[data.playerId];
+            if (otherPlayer && data.playerId !== playerId) {
+                if (data.isTraining) {
+                    // 创建修炼特效
+                    createTrainingEffectForPlayer(otherPlayer);
+                } else {
+                    // 移除修炼特效
+                    if (otherPlayer.trainingEffect) {
+                        otherPlayer.trainingEffect.destroy();
+                        otherPlayer.trainingEffect = null;
+                    }
+                }
             }
         }
 
@@ -1814,7 +1980,15 @@ function connectWebSocket() {
             // 怪物死亡
             const monster = monsters[data.monsterId];
             if (monster) {
-                // 销毁怪物
+                // 保存位置用于特效
+                const deathX = monster.x;
+                const deathY = monster.y;
+                const monsterScale = monster.scaleX || 1;
+                const monsterLevel = monster.level || 10;
+                
+                // 播放死亡特效
+                showMonsterDeathEffect(deathX, deathY, monsterScale, monsterLevel);
+                
                 // 销毁等级文字
                 if (monster.levelText) {
                     monster.levelText.destroy();
@@ -1832,9 +2006,6 @@ function connectWebSocket() {
                 // 销毁怪物精灵
                 monster.destroy();
                 delete monsters[data.monsterId];
-                // 怪物已删除
-            } else {
-                // 怪物不存在
             }
         }
 
@@ -1938,12 +2109,68 @@ function connectWebSocket() {
             }
         }
         
+        // 玩家进入濒死状态
+        if (data.type === "player_dying") {
+            isDying = true;
+            playerStats.hp = 0;
+            updateHpBar();
+            showDyingUI(data.killedBy, data.killerLevel, data.timeLimit);
+        }
+        
+        // 收到其他玩家的SOS求救
+        if (data.type === "player_sos") {
+            // 不显示自己的SOS
+            if (data.dyingPlayerId !== playerId) {
+                addSosMarker(data.dyingPlayerId, data.nickname, data.x, data.y, data.killedBy);
+                showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 60, 
+                    `🆘 ${data.nickname} 濒死求救！`, 0xff0000);
+            }
+        }
+        
+        // SOS取消（玩家被救或真正死亡）
+        if (data.type === "player_sos_cancel") {
+            removeSosMarker(data.dyingPlayerId);
+        }
+        
+        // 被救援成功
+        if (data.type === "player_rescued") {
+            isDying = false;
+            playerStats.hp = data.newHp;
+            playerInventory.gold = data.newGold;
+            updateHpBar();
+            hideDyingUI();
+            showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+                `被 ${data.rescuerName} 救援！-${data.goldPaid}金币`, 0x00ff00);
+        }
+        
+        // 救援成功（救援者收到）
+        if (data.type === "rescue_success") {
+            playerInventory.gold = data.newGold;
+            showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+                `成功救援 ${data.rescuedName}！+${data.goldReceived}金币`, 0x00ff00);
+        }
+        
+        // 救援失败
+        if (data.type === "rescue_failed") {
+            showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+                data.reason, 0xff6666);
+        }
+        
+        // 其他玩家被复活
+        if (data.type === "player_revived") {
+            if (players[data.playerId]) {
+                players[data.playerId].hp = data.hp;
+            }
+        }
+        
         // 玩家永久死亡 - 销户
         if (data.type === "player_permanent_death") {
             // 永久死亡
             isPermanentDeath = true; // 阻止重连
+            isDying = false;
             playerStats.hp = 0;
             updateHpBar();
+            hideDyingUI();
             
             // 显示永久死亡界面
             if (currentScene) {
@@ -2062,9 +2289,23 @@ function connectWebSocket() {
                 // 显示命中特效
                 showProjectileHitEffect(data.hitX, data.hitY, proj.skill);
                 
-                // 显示伤害数字
+                // 更新怪物血量并显示伤害数字
                 if (monsters[data.targetId]) {
+                    const monster = monsters[data.targetId];
+                    monster.hp = data.monsterHp;
+                    monster.maxHp = data.monsterMaxHp;
+                    
+                    // 更新血条
+                    if (monster.hpBar && monster.maxHp > 0) {
+                        const hpPercent = monster.hp / monster.maxHp;
+                        const scale = monster.scaleX || 1;
+                        monster.hpBar.width = 32 * scale * Math.max(0, hpPercent);
+                    }
+                    
                     showFloatingText(data.hitX, data.hitY - 20, `-${data.damage}`, 0xff4444);
+                    
+                    // 显示受伤红色粒子效果
+                    showMonsterHurtParticles(monster.x, monster.y);
                 }
             }
         }
@@ -2147,6 +2388,13 @@ function connectWebSocket() {
             }
         }
         
+        // 魂兽蓄力（远程技能）
+        if (data.type === "monster_charge") {
+            if (currentScene && monsters[data.monsterId]) {
+                showMonsterCharge(data.monsterId, data.chargeTime, data.skill);
+            }
+        }
+        
         // AOE技能预警
         if (data.type === "monster_aoe_windup") {
             if (currentScene) {
@@ -2184,7 +2432,26 @@ function connectWebSocket() {
         
         // 持续伤害
         if (data.type === "dot_damage") {
-            if (players[playerId]) {
+            // 检查是否是怪物受到的DOT伤害
+            if (data.targetId && monsters[data.targetId]) {
+                const monster = monsters[data.targetId];
+                monster.hp = data.hp;
+                monster.maxHp = data.maxHp;
+                
+                // 更新血条
+                if (monster.hpBar && monster.maxHp > 0) {
+                    const hpPercent = monster.hp / monster.maxHp;
+                    const scale = monster.scaleX || 1;
+                    monster.hpBar.width = 32 * scale * Math.max(0, hpPercent);
+                }
+                
+                showFloatingText(monster.x, monster.y - 20, 
+                    `-${data.damage} (DoT)`, 0xff6600);
+                
+                // 显示受伤红色粒子效果（DOT伤害用较少粒子）
+                showMonsterHurtParticles(monster.x, monster.y, 5);
+            } else if (players[playerId]) {
+                // 玩家受到的DOT伤害
                 showFloatingText(players[playerId].x, players[playerId].y - 20, 
                     `-${data.damage} (DoT)`, 0xff6600);
                 
@@ -2251,13 +2518,32 @@ function connectWebSocket() {
                     }
                 }
                 
-                // 显示受击效果
+                // 显示受击效果并更新怪物血量
                 if (data.targets) {
-                    data.targets.forEach(targetId => {
-                        const target = monsters[targetId];
-                        if (target) {
-                            showFloatingText(target.x, target.y - 20, 
-                                `-${data.damage}`, 0xff4444);
+                    data.targets.forEach(target => {
+                        // target 现在是对象 {id, damage, hp, maxHp}
+                        const targetId = typeof target === 'object' ? target.id : target;
+                        const targetDamage = typeof target === 'object' ? target.damage : data.damage;
+                        const monster = monsters[targetId];
+                        if (monster) {
+                            // 更新怪物血量
+                            if (typeof target === 'object') {
+                                monster.hp = target.hp;
+                                monster.maxHp = target.maxHp;
+                                
+                                // 更新血条
+                                if (monster.hpBar && monster.maxHp > 0) {
+                                    const hpPercent = monster.hp / monster.maxHp;
+                                    const scale = monster.scaleX || 1;
+                                    monster.hpBar.width = 32 * scale * Math.max(0, hpPercent);
+                                }
+                            }
+                            
+                            showFloatingText(monster.x, monster.y - 20, 
+                                `-${targetDamage}`, 0xff4444);
+                            
+                            // 显示受伤红色粒子效果
+                            showMonsterHurtParticles(monster.x, monster.y);
                         }
                     });
                 }
@@ -2278,6 +2564,26 @@ function connectWebSocket() {
                     showFloatingText(players[playerId].x, players[playerId].y - 40, 
                         data.message || '技能失败', 0xff0000);
                 }
+            }
+        }
+        
+        // Buff开始
+        if (data.type === "buff_applied") {
+            if (players[playerId]) {
+                let buffText = data.skillName;
+                if (data.attackBonus > 0) buffText += ` 攻击+${data.attackBonus}`;
+                if (data.defenseBonus > 0) buffText += ` 防御+${data.defenseBonus}`;
+                if (data.speedBonus > 0) buffText += ` 速度+${data.speedBonus}`;
+                showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                    buffText, 0x00ff88);
+            }
+        }
+        
+        // Buff结束
+        if (data.type === "buff_ended") {
+            if (players[playerId]) {
+                showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                    `${data.skillName} 效果结束`, 0xaaaaaa);
             }
         }
 
@@ -2305,11 +2611,14 @@ function connectWebSocket() {
                 // 显示攻击特效
                 showAttackEffect(data.x, data.y);
                 
-                // 播放魂兽受击动画
+                // 播放魂兽受击动画和受伤粒子
                 if (data.targetId && monsters[data.targetId]) {
                     const playerX = players[playerId] ? players[playerId].x : data.x;
                     const playerY = players[playerId] ? players[playerId].y : data.y;
                     playMonsterHitAnimation(monsters[data.targetId], playerX, playerY);
+                    
+                    // 显示受伤红色粒子效果
+                    showMonsterHurtParticles(data.x, data.y, 8);
                 }
             }
         }
@@ -2372,6 +2681,10 @@ function connectWebSocket() {
                 if (data.penalty) {
                     playerStats.level = data.newLevel;
                     playerStats.hp = data.hp;
+                    // 更新经验值（修复bug：等级降低后经验需求也要更新）
+                    if (data.exp !== undefined) playerStats.exp = data.exp;
+                    if (data.maxExp !== undefined) playerStats.maxExp = data.maxExp;
+                    
                     showFloatingText(players[playerId].x, players[playerId].y - 60, 
                         `等级降至 ${data.newLevel}`, 0xff6666);
                     
@@ -2381,6 +2694,9 @@ function connectWebSocket() {
                     }
                 }
             }
+            
+            // 吸收后清除凝魂丹效果
+            playerAbsorbPillCount = 0;
         }
         
         // 当前区域更新
@@ -2408,8 +2724,16 @@ function connectWebSocket() {
                 
                 // 显示提示
                 if (data.action === 'buy') {
-                    showFloatingText(players[playerId].x, players[playerId].y - 40, 
-                        `购买 ${data.itemName} -${data.price}💰`, 0x00ff00);
+                    // 凝魂丹特殊提示
+                    if (data.absorbPillCount !== undefined) {
+                        showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                            `服用凝魂丹 吸收率+${data.absorbBonus}%`, 0x00ffff);
+                        // 更新本地凝魂丹计数
+                        playerAbsorbPillCount = data.absorbPillCount;
+                    } else {
+                        showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                            `购买 ${data.itemName} -${data.price}💰`, 0x00ff00);
+                    }
                 } else if (data.action === 'sell') {
                     showFloatingText(players[playerId].x, players[playerId].y - 40, 
                         `出售 ${data.itemName} +${data.price}💰`, 0xFFD700);
@@ -2601,6 +2925,83 @@ function connectWebSocket() {
                 `🎉 升级! Lv${data.level}`, 0xFFD700);
         }
         
+        // 变身状态
+        if (data.type === "transform_status") {
+            isTransformed = data.isTransformed;
+            
+            // 更新玩家属性（变身加成）
+            if (data.stats) {
+                playerStats.attack = data.stats.attack;
+                playerStats.defense = data.stats.defense;
+                if (data.stats.speed !== undefined) {
+                    playerStats.speed = data.stats.speed;
+                }
+                if (data.stats.mp !== undefined) {
+                    playerStats.mp = data.stats.mp;
+                    updateMpBar();
+                }
+                if (data.stats.maxHp !== undefined) {
+                    playerStats.maxHp = data.stats.maxHp;
+                }
+                if (data.stats.hp !== undefined) {
+                    playerStats.hp = data.stats.hp;
+                    updateHpBar();
+                }
+            }
+            
+            // 更新按钮状态
+            if (transformBtn) {
+                const spiritName = playerStats.soulSpirit?.name || '兽';
+                if (data.isTransformed) {
+                    transformBtn.setStyle({ backgroundColor: '#FF4500' });
+                    transformBtn.setText(`🔥 ${spiritName}附体`);
+                    showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                        `${spiritName}附体!`, 0xFF4500);
+                    
+                    // 创建变身特效
+                    createTransformEffect();
+                } else {
+                    transformBtn.setStyle({ backgroundColor: '#8B0000' });
+                    transformBtn.setText('🐺 变身');
+                    
+                    // 根据原因显示不同提示
+                    if (data.reason === 'mp_depleted') {
+                        showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                            'MP耗尽，变身解除', 0xff6666);
+                    } else {
+                        showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                            '解除变身', 0x888888);
+                    }
+                    
+                    // 移除变身特效
+                    removeTransformEffect();
+                }
+            }
+            
+            updateUI();
+        }
+        
+        // 其他玩家变身状态变化
+        if (data.type === "player_transform") {
+            const otherPlayer = players[data.playerId];
+            if (otherPlayer && data.playerId !== playerId) {
+                if (data.isTransformed) {
+                    // 创建变身特效
+                    createTransformEffectForPlayer(otherPlayer, data.spiritId);
+                } else {
+                    // 移除变身特效
+                    removeTransformEffectForPlayer(otherPlayer);
+                }
+            }
+        }
+        
+        // 变身MP消耗
+        if (data.type === "transform_mp_drain") {
+            playerStats.mp = data.mp;
+            playerStats.maxMp = data.maxMp;
+            updateMpBar();
+        }
+        
         // 玩家翻滚
         if (data.type === "player_dodge") {
             const dodgePlayer = players[data.playerId];
@@ -2609,17 +3010,20 @@ function connectWebSocket() {
                 dodgePlayer.x = data.x;
                 dodgePlayer.y = data.y;
                 
+                // 保存当前缩放（竞技场内是2倍）
+                const currentScale = (inArena && arenaState === 'fighting') ? 2 : 1;
+                
                 // 播放翻滚动画效果
                 if (currentScene) {
                     currentScene.tweens.add({
                         targets: dodgePlayer,
-                        scaleX: 0.8,
-                        scaleY: 0.8,
+                        scaleX: currentScale * 0.8,
+                        scaleY: currentScale * 0.8,
                         alpha: 0.7,
                         duration: 150,
                         yoyo: true,
                         onComplete: () => {
-                            dodgePlayer.setScale(1);
+                            dodgePlayer.setScale(currentScale);
                             dodgePlayer.setAlpha(1);
                         }
                     });
@@ -2655,6 +3059,265 @@ function connectWebSocket() {
                 showFloatingText(players[playerId].x, players[playerId].y - 40, 
                     data.message, 0xff0000);
             }
+        }
+        
+        // === 交易系统消息 ===
+        
+        // 收到交易请求
+        if (data.type === "trade_request") {
+            showTradeRequestPopup(data.fromPlayerId, data.fromNickname);
+        }
+        
+        // 交易请求被拒绝
+        if (data.type === "trade_rejected") {
+            tradeState = null;
+            tradeTargetId = null;
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                `${data.targetNickname} 拒绝了交易请求`, 0xff6666);
+        }
+        
+        // 交易请求超时
+        if (data.type === "trade_timeout") {
+            tradeState = null;
+            tradeTargetId = null;
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                '交易请求超时', 0xff6666);
+        }
+        
+        // 交易开始
+        if (data.type === "trade_start") {
+            tradeState = 'trading';
+            tradeTargetId = data.targetPlayerId;
+            tradeTargetNickname = data.targetNickname;
+            myTradeOffer = { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] };
+            theirTradeOffer = { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] };
+            myTradeConfirmed = false;
+            theirTradeConfirmed = false;
+            
+            createTradePanel();
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                `与 ${tradeTargetNickname} 开始交易`, 0x4169E1);
+        }
+        
+        // 对方更新了交易内容
+        if (data.type === "trade_update") {
+            updateTheirTradeOffer(data.offer);
+            resetConfirmStatus();
+        }
+        
+        // 确认状态更新
+        if (data.type === "trade_confirm_status") {
+            updateTradeConfirmStatus(data.myConfirmed, data.theirConfirmed);
+        }
+        
+        // 交易完成
+        if (data.type === "trade_complete") {
+            playerInventory = data.inventory;
+            closeTrade();
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                '交易完成!', 0x00ff00);
+            
+            // 更新背包UI
+            if (inventoryPanel && inventoryPanel.visible) {
+                updateInventoryPanel();
+            }
+        }
+        
+        // 交易取消
+        if (data.type === "trade_cancelled") {
+            closeTrade();
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                data.reason || '交易已取消', 0xff6666);
+        }
+        
+        // 交易错误
+        if (data.type === "trade_error") {
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                data.message, 0xff0000);
+        }
+        
+        // === 竞技场消息处理 ===
+        
+        // 竞技场战绩
+        if (data.type === "arena_records") {
+            showArenaRecordsPanel(data.records);
+        }
+        
+        // 竞技场创建成功
+        if (data.type === "arena_created") {
+            inArena = true;
+            arenaRoomId = data.roomId;
+            arenaTeam = data.team;
+            arenaIsHost = true;
+            arenaMap = data.arenaMap;
+            arenaState = 'waiting';
+            showArenaLobby(data.onlinePlayers, data.redTeam, data.blueTeam, true);
+        }
+        
+        // 竞技场加入成功
+        if (data.type === "arena_joined") {
+            inArena = true;
+            arenaRoomId = data.roomId;
+            arenaTeam = data.team;
+            arenaIsHost = data.isHost;
+            arenaMap = data.arenaMap;
+            arenaState = 'waiting';
+            showArenaLobby(data.onlinePlayers, data.redTeam, data.blueTeam, data.isHost);
+        }
+        
+        // 收到竞技场邀请
+        if (data.type === "arena_invite") {
+            showArenaInvitePopup(data.roomId, data.hostName, data.hostLevel);
+        }
+        
+        // 邀请已发送
+        if (data.type === "arena_invite_sent") {
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                `已邀请 ${data.targetName}`, 0x00ff00);
+        }
+        
+        // 邀请被拒绝
+        if (data.type === "arena_invite_declined") {
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                `${data.playerName} 拒绝了邀请`, 0xff6666);
+        }
+        
+        // 玩家加入竞技场
+        if (data.type === "arena_player_joined") {
+            updateArenaLobbyTeams(data.redTeam, data.blueTeam);
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                `${data.playerName} 加入了竞技场`, 0x00ff00);
+        }
+        
+        // 玩家离开竞技场
+        if (data.type === "arena_player_left") {
+            updateArenaLobbyTeams(data.redTeam, data.blueTeam);
+            if (data.newHostId === playerId) {
+                arenaIsHost = true;
+                updateArenaHostUI();
+            }
+        }
+        
+        // 队伍变更
+        if (data.type === "arena_team_changed") {
+            updateArenaLobbyTeams(data.redTeam, data.blueTeam);
+        }
+        
+        // 成为房主
+        if (data.type === "arena_host_changed") {
+            arenaIsHost = data.isHost;
+            updateArenaHostUI();
+        }
+        
+        // 战斗开始
+        if (data.type === "arena_fight_start") {
+            arenaState = 'fighting';
+            arenaPlayers = data.arenaPlayers;
+            startArenaFight();
+        }
+        
+        // 竞技场内玩家移动
+        if (data.type === "arena_player_move") {
+            if (arenaPlayers[data.playerId]) {
+                arenaPlayers[data.playerId].x = data.x;
+                arenaPlayers[data.playerId].y = data.y;
+            }
+        }
+        
+        // 竞技场内攻击
+        if (data.type === "arena_attack") {
+            if (arenaPlayers[data.targetId]) {
+                arenaPlayers[data.targetId].hp = data.targetHp;
+            }
+            // 如果自己被攻击，更新自己的HP显示
+            if (data.targetId === playerId) {
+                playerStats.hp = data.targetHp;
+                updateUI();
+            }
+            // 显示伤害数字
+            if (currentScene && arenaPlayers[data.targetId]) {
+                showFloatingText(arenaPlayers[data.targetId].x, arenaPlayers[data.targetId].y - 20, 
+                    `-${data.damage}`, 0xff0000);
+            }
+        }
+        
+        // 竞技场内技能
+        if (data.type === "arena_skill") {
+            // 显示技能弹丸特效
+            if (currentScene && data.skill && data.angle !== undefined) {
+                const isProjectile = data.skill.visual === 'projectile' || (data.skill.range && data.skill.range > 100);
+                if (isProjectile) {
+                    // 显示弹丸
+                    showArenaProjectile(data.casterX, data.casterY, data.angle, data.skill);
+                } else {
+                    // 显示范围技能特效
+                    showSkillCastEffect(data.casterX, data.casterY, data.skill);
+                }
+            }
+            
+            for (let hit of data.hitTargets) {
+                if (arenaPlayers[hit.targetId]) {
+                    arenaPlayers[hit.targetId].hp = hit.targetHp;
+                }
+                // 如果自己被技能击中，更新HP
+                if (hit.targetId === playerId) {
+                    playerStats.hp = hit.targetHp;
+                    updateUI();
+                }
+                // 显示伤害数字
+                if (currentScene && arenaPlayers[hit.targetId]) {
+                    showFloatingText(arenaPlayers[hit.targetId].x, arenaPlayers[hit.targetId].y - 20, 
+                        `-${hit.damage}`, 0xff6600);
+                }
+            }
+        }
+        
+        // 玩家被击败
+        if (data.type === "arena_player_defeated") {
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                `${data.killerName} 击败了 ${data.defeatedName}!`, 0xffff00);
+        }
+        
+        // 比赛结束
+        if (data.type === "arena_match_end") {
+            arenaState = 'ended';
+            showArenaMatchResult(data.winningTeam);
+        }
+        
+        // 返回主世界
+        if (data.type === "arena_return_world") {
+            inArena = false;
+            arenaRoomId = null;
+            arenaTeam = null;
+            arenaIsHost = false;
+            arenaState = 'waiting';
+            arenaPlayers = {};
+            closeArenaUI();
+            
+            // 恢复位置和状态
+            if (players[playerId]) {
+                players[playerId].x = data.x;
+                players[playerId].y = data.y;
+            }
+            playerStats = data.stats;
+            updateUI();
+        }
+        
+        // 离开竞技场
+        if (data.type === "arena_left") {
+            inArena = false;
+            arenaRoomId = null;
+            arenaTeam = null;
+            arenaIsHost = false;
+            arenaState = 'waiting';
+            arenaPlayers = {};
+            closeArenaUI();
+        }
+        
+        // 竞技场错误
+        if (data.type === "arena_error") {
+            showFloatingText(players[playerId].x, players[playerId].y - 40, 
+                data.message, 0xff0000);
         }
     };
 
@@ -2829,6 +3492,53 @@ function createInfiniteMap(scene) {
         }
     ).setOrigin(0.5).setAlpha(0.9).setDepth(-40);
     
+    // 绘制武魂斗魂场入口（城镇右上角）
+    const arenaX = 500, arenaY = -700;
+    const arenaW = 200, arenaH = 200;
+    
+    // 竞技场地面
+    graphics.fillStyle(0x4a0080, 0.6);
+    graphics.fillRect(arenaX, arenaY, arenaW, arenaH);
+    
+    // 竞技场边框（紫色）
+    graphics.lineStyle(3, 0x9932cc, 1);
+    graphics.strokeRect(arenaX, arenaY, arenaW, arenaH);
+    
+    // 绘制小房子
+    const houseX = arenaX + 60, houseY = arenaY + 40;
+    // 房子主体
+    graphics.fillStyle(0x8b4513, 1);
+    graphics.fillRect(houseX, houseY + 30, 80, 60);
+    // 房顶
+    graphics.fillStyle(0x800000, 1);
+    graphics.fillTriangle(houseX - 10, houseY + 30, houseX + 40, houseY, houseX + 90, houseY + 30);
+    // 门
+    graphics.fillStyle(0x4a2500, 1);
+    graphics.fillRect(houseX + 30, houseY + 50, 20, 40);
+    
+    // 竞技场标题
+    scene.add.text(arenaX + arenaW / 2, arenaY + 130, '⚔️ 斗魂场', {
+        fontSize: '20px',
+        fill: '#ffd700',
+        stroke: '#000',
+        strokeThickness: 4
+    }).setOrigin(0.5).setDepth(-39);
+    
+    // 绘制战绩牌子
+    const signX = arenaX + 160, signY = arenaY + 60;
+    // 牌子杆
+    graphics.fillStyle(0x8b4513, 1);
+    graphics.fillRect(signX + 12, signY + 30, 6, 40);
+    // 牌子
+    graphics.fillStyle(0xdeb887, 1);
+    graphics.fillRect(signX, signY, 30, 35);
+    graphics.lineStyle(2, 0x8b4513, 1);
+    graphics.strokeRect(signX, signY, 30, 35);
+    
+    scene.add.text(signX + 15, signY + 17, '📜', {
+        fontSize: '16px'
+    }).setOrigin(0.5).setDepth(-39);
+    
     // 绘制主网格线（5000x5000）
     graphics.lineStyle(3, 0xffffff, 0.3);
     for (let x = -MAP_HALF; x <= MAP_HALF; x += GRID_SIZE) {
@@ -2845,6 +3555,20 @@ function createInfiniteMap(scene) {
    2️⃣ 更新怪物
 ========================= */
 function updateMonsters(monsterData) {
+    // 竞技场内不显示怪物
+    if (inArena && arenaState === 'fighting') {
+        // 隐藏所有怪物
+        for (let mid in monsters) {
+            if (monsters[mid]) {
+                monsters[mid].setVisible(false);
+                if (monsters[mid].levelText) monsters[mid].levelText.setVisible(false);
+                if (monsters[mid].hpBar) monsters[mid].hpBar.setVisible(false);
+                if (monsters[mid].hpBg) monsters[mid].hpBg.setVisible(false);
+            }
+        }
+        return;
+    }
+    
     for (let mid in monsterData) {
         const m = monsterData[mid];
         
@@ -3188,13 +3912,12 @@ function createSkillUI(scene) {
         const bg = scene.add.rectangle(0, 0, skillSize, skillSize, 0x333333, 0.8);
         bg.setStrokeStyle(2, 0x666666);
         
-        // 技能图标（占位符）- 设置为不可交互
+        // 技能图标（占位符）
         const icon = scene.add.text(0, 0, '?', {
             fontSize: '28px',
             fill: '#666',
             fontStyle: 'bold'
         }).setOrigin(0.5);
-        icon.setInteractive(false); // 禁用交互，防止遮挡
         
         // 冷却遮罩
         const cooldownMask = scene.add.rectangle(0, 0, skillSize, skillSize, 0x000000, 0.6);
@@ -3231,20 +3954,14 @@ function createSkillUI(scene) {
             fontStyle: 'bold'
         }).setOrigin(0, 0);
         
-        // 添加顺序：bg在最下面，其他元素在上面，但都不可交互
+        // 添加到容器
         container.add([bg, icon, cooldownMask, cooldownText, mpCostText, keyText]);
         
-        // 禁用所有子元素的交互
-        [icon, cooldownMask, cooldownText, mpCostText, keyText].forEach(el => {
-            if (el.setInteractive) el.disableInteractive();
-        });
-        
-        // 设置容器大小和交互（重要！）
-        container.setSize(skillSize, skillSize);
-        container.setInteractive(
-            new Phaser.Geom.Rectangle(-skillSize/2, -skillSize/2, skillSize, skillSize),
-            Phaser.Geom.Rectangle.Contains
-        );
+        // 创建独立的透明交互层（不在容器内，直接放在场景中）
+        const hitArea = scene.add.rectangle(x, y, skillSize, skillSize, 0xffffff, 0);
+        hitArea.setScrollFactor(0);
+        hitArea.setDepth(1001); // 比容器高一层
+        hitArea.setInteractive({ useHandCursor: true });
         
         // 保存引用
         skillButtons.push({
@@ -3255,27 +3972,26 @@ function createSkillUI(scene) {
             cooldownText: cooldownText,
             mpCostText: mpCostText,
             keyText: keyText,
+            hitArea: hitArea,
             skill: null,
             index: i
         });
         
         // 设置交互事件
-        container.on('pointerdown', () => {
-            // 点击技能槽
+        hitArea.on('pointerdown', () => {
             const btn = skillButtons[i];
             if (btn.skill) {
                 useSkill(i);
             }
         });
         
-        // 添加悬停效果
-        container.on('pointerover', () => {
+        hitArea.on('pointerover', () => {
             if (skillButtons[i].skill) {
                 bg.setStrokeStyle(3, 0xffffff);
             }
         });
         
-        container.on('pointerout', () => {
+        hitArea.on('pointerout', () => {
             if (skillButtons[i].skill && (!activeSkill || activeSkill.index !== i)) {
                 bg.setStrokeStyle(2, 0x666666);
             }
@@ -3317,6 +4033,33 @@ function createSkillUI(scene) {
     // 保存引用
     scene.trainingBtn = trainingBtn;
     
+    // 变身按钮（修炼按钮上方，仅兽武魂可用）
+    transformBtn = scene.add.text(
+        skillBarStartX + totalWidth + 20,
+        skillBarBottomY - skillSize - 50,
+        '🐺 变身',
+        {
+            fontSize: '14px',
+            fill: '#fff',
+            backgroundColor: '#8B0000',
+            padding: { x: 8, y: 15 }
+        }
+    )
+        .setOrigin(0, 0.5)
+        .setScrollFactor(0)
+        .setDepth(1000)
+        .setInteractive();
+    
+    // 初始隐藏，等确认是兽武魂后再显示
+    transformBtn.setVisible(false);
+    
+    transformBtn.on('pointerdown', () => {
+        toggleTransform();
+    });
+    
+    // 保存引用
+    scene.transformBtn = transformBtn;
+    
     // 更新技能显示
     updateSkillUI();
 }
@@ -3327,6 +4070,365 @@ function toggleTraining() {
         socket.send(JSON.stringify({
             type: 'toggle_training'
         }));
+    }
+}
+
+// 切换变身状态
+function toggleTransform() {
+    // 检查是否是兽武魂
+    if (!playerStats.soulSpirit || playerStats.soulSpirit.type !== 'beast') {
+        showFloatingText(players[playerId]?.x || 0, (players[playerId]?.y || 0) - 40, 
+            '只有兽武魂才能变身', 0xff6666);
+        return;
+    }
+    
+    // 修炼中不能变身
+    if (isTraining) {
+        showFloatingText(players[playerId]?.x || 0, (players[playerId]?.y || 0) - 40, 
+            '修炼中无法变身', 0xff6666);
+        return;
+    }
+    
+    // 濒死状态不能变身
+    if (isDying) {
+        showFloatingText(players[playerId]?.x || 0, (players[playerId]?.y || 0) - 40, 
+            '濒死状态无法变身', 0xff6666);
+        return;
+    }
+    
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+            type: 'toggle_transform'
+        }));
+    }
+}
+
+// 创建变身特效
+function createTransformEffect() {
+    if (!currentScene || !playerId || !players[playerId]) return;
+    
+    // 移除旧特效
+    removeTransformEffect();
+    
+    const player = players[playerId];
+    const spiritId = playerStats.soulSpirit?.id || 'wolf';
+    
+    // 创建变身特效容器
+    transformEffect = currentScene.add.container(player.x, player.y);
+    transformEffect.setDepth(player.depth + 10);
+    
+    // 1. 兽魂虚影（大头照半透明显示在玩家上方）
+    const beastImageKey = `beast_${spiritId}`;
+    let beastShadow = null;
+    
+    if (currentScene.textures.exists(beastImageKey)) {
+        beastShadow = currentScene.add.image(0, -60, beastImageKey);
+        beastShadow.setScale(0.15);
+        beastShadow.setAlpha(0.6);
+        beastShadow.setTint(getBeastTint(spiritId));
+        transformEffect.add(beastShadow);
+        
+        // 兽魂虚影呼吸动画
+        currentScene.tweens.add({
+            targets: beastShadow,
+            scaleX: 0.18,
+            scaleY: 0.18,
+            alpha: 0.8,
+            duration: 1000,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+        });
+    }
+    
+    // 2. 能量光环（围绕玩家旋转）
+    const auraGraphics = currentScene.add.graphics();
+    const auraColor = getBeastAuraColor(spiritId);
+    auraGraphics.lineStyle(3, auraColor, 0.7);
+    auraGraphics.strokeCircle(0, 0, 40);
+    transformEffect.add(auraGraphics);
+    
+    // 光环旋转和脉冲
+    let auraAngle = 0;
+    let auraPulse = 0;
+    transformEffect.auraTimer = currentScene.time.addEvent({
+        delay: 50,
+        callback: () => {
+            auraAngle += 0.1;
+            auraPulse += 0.15;
+            const pulseScale = 1 + Math.sin(auraPulse) * 0.1;
+            auraGraphics.clear();
+            auraGraphics.lineStyle(3, auraColor, 0.5 + Math.sin(auraPulse) * 0.3);
+            auraGraphics.strokeCircle(0, 0, 40 * pulseScale);
+            // 添加内圈
+            auraGraphics.lineStyle(2, auraColor, 0.3);
+            auraGraphics.strokeCircle(0, 0, 25 * pulseScale);
+        },
+        loop: true
+    });
+    
+    // 3. 能量粒子（从玩家身上飘出）
+    transformEffect.particleTimer = currentScene.time.addEvent({
+        delay: 200,
+        callback: () => {
+            if (!transformEffect || !transformEffect.active) return;
+            
+            const angle = Math.random() * Math.PI * 2;
+            const distance = 20 + Math.random() * 20;
+            const startX = Math.cos(angle) * distance;
+            const startY = Math.sin(angle) * distance;
+            
+            const particle = currentScene.add.circle(
+                player.x + startX, 
+                player.y + startY, 
+                3 + Math.random() * 3, 
+                auraColor, 
+                0.8
+            );
+            particle.setDepth(player.depth + 5);
+            
+            // 粒子上升消散
+            currentScene.tweens.add({
+                targets: particle,
+                y: particle.y - 40 - Math.random() * 30,
+                alpha: 0,
+                scale: 0.3,
+                duration: 800 + Math.random() * 400,
+                ease: 'Quad.easeOut',
+                onComplete: () => particle.destroy()
+            });
+        },
+        loop: true
+    });
+    
+    // 4. 变身文字
+    const transformText = currentScene.add.text(0, 45, `${playerStats.soulSpirit.name}附体`, {
+        fontSize: '12px',
+        fill: '#FFD700',
+        stroke: '#000',
+        strokeThickness: 2
+    }).setOrigin(0.5);
+    transformEffect.add(transformText);
+    
+    // 文字闪烁
+    currentScene.tweens.add({
+        targets: transformText,
+        alpha: 0.5,
+        duration: 500,
+        yoyo: true,
+        repeat: -1
+    });
+    
+    // 5. 玩家放大效果
+    if (player.setScale) {
+        currentScene.tweens.add({
+            targets: player,
+            scaleX: 1.3,
+            scaleY: 1.3,
+            duration: 300,
+            ease: 'Back.easeOut'
+        });
+    }
+    
+    // 6. 变身爆发特效（一次性）
+    createTransformBurstEffect(player.x, player.y, auraColor);
+}
+
+// 获取兽武魂对应的色调
+function getBeastTint(spiritId) {
+    const tints = {
+        wolf: 0x88ff88,   // 绿色（木属性）
+        tiger: 0xff8844,  // 橙红色（火属性）
+        bear: 0xaa8866,   // 土黄色（土属性）
+        dragon: 0xff4444  // 红色（火属性）
+    };
+    return tints[spiritId] || 0xffffff;
+}
+
+// 获取兽武魂光环颜色
+function getBeastAuraColor(spiritId) {
+    const colors = {
+        wolf: 0x44ff44,   // 绿色
+        tiger: 0xff6600,  // 橙色
+        bear: 0xcc9933,   // 金色
+        dragon: 0xff0000  // 红色
+    };
+    return colors[spiritId] || 0xffffff;
+}
+
+// 变身爆发特效
+function createTransformBurstEffect(x, y, color) {
+    if (!currentScene) return;
+    
+    // 中心闪光
+    const flash = currentScene.add.circle(x, y, 10, color, 1);
+    flash.setDepth(2000);
+    
+    currentScene.tweens.add({
+        targets: flash,
+        radius: 80,
+        alpha: 0,
+        duration: 400,
+        ease: 'Quad.easeOut',
+        onComplete: () => flash.destroy()
+    });
+    
+    // 能量环扩散
+    for (let i = 0; i < 3; i++) {
+        const ring = currentScene.add.circle(x, y, 20, color, 0);
+        ring.setStrokeStyle(3 - i, color, 0.8 - i * 0.2);
+        ring.setDepth(1999);
+        
+        currentScene.tweens.add({
+            targets: ring,
+            radius: 60 + i * 20,
+            alpha: 0,
+            duration: 500 + i * 100,
+            delay: i * 100,
+            ease: 'Quad.easeOut',
+            onComplete: () => ring.destroy()
+        });
+    }
+    
+    // 粒子爆发
+    for (let i = 0; i < 12; i++) {
+        const angle = (i / 12) * Math.PI * 2;
+        const particle = currentScene.add.circle(x, y, 5, color, 1);
+        particle.setDepth(2000);
+        
+        const targetX = x + Math.cos(angle) * 80;
+        const targetY = y + Math.sin(angle) * 80;
+        
+        currentScene.tweens.add({
+            targets: particle,
+            x: targetX,
+            y: targetY,
+            alpha: 0,
+            scale: 0.3,
+            duration: 400,
+            ease: 'Quad.easeOut',
+            onComplete: () => particle.destroy()
+        });
+    }
+}
+
+// 移除变身特效
+function removeTransformEffect() {
+    if (transformEffect) {
+        // 停止定时器
+        if (transformEffect.auraTimer) {
+            transformEffect.auraTimer.destroy();
+        }
+        if (transformEffect.particleTimer) {
+            transformEffect.particleTimer.destroy();
+        }
+        transformEffect.destroy();
+        transformEffect = null;
+    }
+    
+    // 恢复玩家大小
+    if (playerId && players[playerId]) {
+        const player = players[playerId];
+        if (player.setScale && currentScene) {
+            currentScene.tweens.add({
+                targets: player,
+                scaleX: 1,
+                scaleY: 1,
+                duration: 300,
+                ease: 'Back.easeIn'
+            });
+        }
+    }
+}
+
+// 更新变身特效位置
+function updateTransformEffectPosition() {
+    if (transformEffect && playerId && players[playerId]) {
+        transformEffect.x = players[playerId].x;
+        transformEffect.y = players[playerId].y;
+    }
+    
+    // 更新其他玩家的变身特效位置
+    for (let pid in players) {
+        if (pid !== playerId && players[pid].transformEffect) {
+            players[pid].transformEffect.x = players[pid].x;
+            players[pid].transformEffect.y = players[pid].y;
+        }
+    }
+}
+
+// 为其他玩家创建变身特效
+function createTransformEffectForPlayer(player, spiritId) {
+    if (!currentScene || !player) return;
+    
+    // 移除旧特效
+    if (player.transformEffect) {
+        if (player.transformEffect.auraTimer) player.transformEffect.auraTimer.destroy();
+        if (player.transformEffect.particleTimer) player.transformEffect.particleTimer.destroy();
+        player.transformEffect.destroy();
+    }
+    
+    // 创建变身特效容器
+    player.transformEffect = currentScene.add.container(player.x, player.y);
+    player.transformEffect.setDepth(player.depth + 10);
+    
+    const auraColor = getBeastAuraColor(spiritId);
+    
+    // 能量光环
+    const auraGraphics = currentScene.add.graphics();
+    auraGraphics.lineStyle(3, auraColor, 0.7);
+    auraGraphics.strokeCircle(0, 0, 40);
+    player.transformEffect.add(auraGraphics);
+    
+    // 光环动画
+    let auraPulse = 0;
+    player.transformEffect.auraTimer = currentScene.time.addEvent({
+        delay: 50,
+        callback: () => {
+            auraPulse += 0.15;
+            const pulseScale = 1 + Math.sin(auraPulse) * 0.1;
+            auraGraphics.clear();
+            auraGraphics.lineStyle(3, auraColor, 0.5 + Math.sin(auraPulse) * 0.3);
+            auraGraphics.strokeCircle(0, 0, 40 * pulseScale);
+        },
+        loop: true
+    });
+    
+    // 玩家放大
+    if (player.setScale) {
+        currentScene.tweens.add({
+            targets: player,
+            scaleX: 1.3,
+            scaleY: 1.3,
+            duration: 300,
+            ease: 'Back.easeOut'
+        });
+    }
+    
+    // 爆发特效
+    createTransformBurstEffect(player.x, player.y, auraColor);
+}
+
+// 移除其他玩家的变身特效
+function removeTransformEffectForPlayer(player) {
+    if (!player) return;
+    
+    if (player.transformEffect) {
+        if (player.transformEffect.auraTimer) player.transformEffect.auraTimer.destroy();
+        if (player.transformEffect.particleTimer) player.transformEffect.particleTimer.destroy();
+        player.transformEffect.destroy();
+        player.transformEffect = null;
+    }
+    
+    // 恢复大小
+    if (player.setScale && currentScene) {
+        currentScene.tweens.add({
+            targets: player,
+            scaleX: 1,
+            scaleY: 1,
+            duration: 300,
+            ease: 'Back.easeIn'
+        });
     }
 }
 
@@ -3405,6 +4507,75 @@ function updateTrainingEffectPosition() {
         trainingEffect.x = players[playerId].x;
         trainingEffect.y = players[playerId].y;
     }
+    
+    // 更新其他玩家的修炼特效位置
+    for (let pid in players) {
+        if (pid !== playerId && players[pid].trainingEffect) {
+            players[pid].trainingEffect.x = players[pid].x;
+            players[pid].trainingEffect.y = players[pid].y;
+        }
+    }
+}
+
+// 为其他玩家创建修炼特效
+function createTrainingEffectForPlayer(player) {
+    if (!currentScene || !player) return;
+    
+    // 移除旧特效
+    if (player.trainingEffect) {
+        player.trainingEffect.destroy();
+    }
+    
+    // 创建修炼光环容器
+    player.trainingEffect = currentScene.add.container(player.x, player.y);
+    player.trainingEffect.setDepth(player.depth - 1);
+    
+    // 内圈光环
+    const innerCircle = currentScene.add.graphics();
+    innerCircle.lineStyle(2, 0x9370DB, 0.8);
+    innerCircle.strokeCircle(0, 0, 40);
+    player.trainingEffect.add(innerCircle);
+    
+    // 外圈光环
+    const outerCircle = currentScene.add.graphics();
+    outerCircle.lineStyle(2, 0x6B4423, 0.6);
+    outerCircle.strokeCircle(0, 0, 55);
+    player.trainingEffect.add(outerCircle);
+    
+    // 旋转的符文
+    const runeText = currentScene.add.text(0, -48, '☯', {
+        fontSize: '16px',
+        fill: '#9370DB'
+    }).setOrigin(0.5);
+    player.trainingEffect.add(runeText);
+    
+    // 底部文字
+    const meditateText = currentScene.add.text(0, 50, '修炼中...', {
+        fontSize: '12px',
+        fill: '#9370DB',
+        fontStyle: 'bold'
+    }).setOrigin(0.5);
+    player.trainingEffect.add(meditateText);
+    
+    // 旋转动画
+    currentScene.tweens.add({
+        targets: player.trainingEffect,
+        angle: 360,
+        duration: 8000,
+        repeat: -1,
+        ease: 'Linear'
+    });
+    
+    // 呼吸效果
+    currentScene.tweens.add({
+        targets: player.trainingEffect,
+        scaleX: 1.1,
+        scaleY: 1.1,
+        duration: 2000,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+    });
 }
 
 // 更新技能UI显示
@@ -3473,6 +4644,25 @@ function getSkillColor(element) {
 }
 
 // 更新技能冷却显示
+// 根据技能槽位获取固定冷却时间（毫秒）
+// 1技能最短，10技能最长，平衡性设计
+const SKILL_SLOT_COOLDOWNS = [
+    2000,   // 1技能: 2秒 - 基础技能，频繁使用
+    3000,   // 2技能: 3秒
+    4000,   // 3技能: 4秒
+    5000,   // 4技能: 5秒
+    10000,   // 5技能: 10秒 - 中级技能
+    12000,   // 6技能: 12秒
+    15000,  // 7技能: 15秒
+    20000,  // 8技能: 20秒 - 高级技能
+    30000,  // 9技能: 30秒
+    60000   // 10技能: 60秒 - 终极技能
+];
+
+function getSkillCooldown(slotIndex) {
+    return SKILL_SLOT_COOLDOWNS[slotIndex] || 3000;
+}
+
 function updateSkillCooldown(index) {
     const btn = skillButtons[index];
     if (!btn || !btn.skill) return;
@@ -3481,7 +4671,7 @@ function updateSkillCooldown(index) {
     const skillId = skill.id;
     const lastUseTime = skillCooldowns[skillId] || 0;
     const now = Date.now();
-    const cooldown = skill.cooldown || 3000;
+    const cooldown = getSkillCooldown(index); // 使用槽位固定冷却
     const remaining = Math.max(0, cooldown - (now - lastUseTime));
     
     if (remaining > 0) {
@@ -3511,10 +4701,10 @@ function useSkill(index) {
         return;
     }
     
-    // 检查冷却
+    // 检查冷却（使用槽位固定冷却）
     const lastUseTime = skillCooldowns[skillId] || 0;
     const now = Date.now();
-    const cooldown = skill.cooldown || 3000;
+    const cooldown = getSkillCooldown(index);
     if (now - lastUseTime < cooldown) {
         const remaining = Math.ceil((cooldown - (now - lastUseTime)) / 1000);
         showFloatingText(players[playerId].x, players[playerId].y - 40, `冷却中 ${remaining}秒`, 0xffaa00);
@@ -3537,8 +4727,11 @@ function useSkill(index) {
 function castSkillImmediately(skill, index) {
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
     
+    // 竞技场内使用竞技场技能消息
+    const msgType = (inArena && arenaState === 'fighting') ? 'arena_skill' : 'use_skill';
+    
     socket.send(JSON.stringify({
-        type: 'use_skill',
+        type: msgType,
         skillId: skill.id,
         skillIndex: index
     }));
@@ -3657,9 +4850,12 @@ function castActiveSkill(targetAngle) {
     const skill = activeSkill.skill;
     const index = activeSkill.index;
     
+    // 竞技场内使用竞技场技能消息
+    const msgType = (inArena && arenaState === 'fighting') ? 'arena_skill' : 'use_skill';
+    
     // 发送技能使用请求
     socket.send(JSON.stringify({
-        type: 'use_skill',
+        type: msgType,
         skillId: skill.id,
         skillIndex: index,
         angle: targetAngle
@@ -3773,13 +4969,50 @@ function performAttackNearest() {
     const now = Date.now();
     if (now - lastAttackTime < ATTACK_COOLDOWN) return;
     if (!playerId || !players[playerId]) return;
+    if (isDying) return; // 濒死状态不能攻击
 
     lastAttackTime = now;
     const player = players[playerId];
-
-    // 查找范围内的怪物
-    let targetMonster = null;
     const attackRange = getAttackRange();
+
+    // 竞技场内攻击其他玩家
+    if (inArena && arenaState === 'fighting') {
+        let targetEnemy = null;
+        let minDist = attackRange + 30;
+        
+        for (let pid in arenaPlayers) {
+            if (pid === playerId) continue;
+            const ap = arenaPlayers[pid];
+            if (ap.team === arenaTeam || ap.hp <= 0) continue;
+            
+            const dist = Phaser.Math.Distance.Between(player.x, player.y, ap.x, ap.y);
+            if (dist < minDist) {
+                minDist = dist;
+                targetEnemy = pid;
+            }
+        }
+        
+        if (targetEnemy && socket && socket.readyState === WebSocket.OPEN) {
+            const targetX = arenaPlayers[targetEnemy].x;
+            const targetY = arenaPlayers[targetEnemy].y;
+            
+            // 播放武器挥动动画
+            playWeaponSwingAnimation(player, targetX, targetY);
+            
+            // 发送竞技场攻击
+            socket.send(JSON.stringify({
+                type: "arena_attack",
+                targetId: targetEnemy
+            }));
+            
+            // 显示攻击特效
+            showAttackEffect(player.x, player.y, targetX, targetY);
+        }
+        return;
+    }
+
+    // 主世界攻击怪物
+    let targetMonster = null;
     let minDist = attackRange;
 
     for (let mid in monsters) {
@@ -3824,6 +5057,7 @@ function performAttackDirection(angle) {
     const now = Date.now();
     if (now - lastAttackTime < ATTACK_COOLDOWN) return;
     if (!playerId || !players[playerId]) return;
+    if (isDying) return; // 濒死状态不能攻击
 
     lastAttackTime = now;
     const player = players[playerId];
@@ -4583,6 +5817,272 @@ function showProjectileHitEffect(x, y, skill) {
             onComplete: () => { if (fragment && fragment.active) fragment.destroy(); }
         });
     }
+}
+
+/* =========================
+   魂兽受伤红色粒子效果
+========================= */
+function showMonsterHurtParticles(x, y, count = 12) {
+    if (!currentScene) return;
+    
+    for (let i = 0; i < count; i++) {
+        // 随机角度和速度
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 30 + Math.random() * 50;
+        const size = 2 + Math.random() * 3;
+        
+        // 创建红色粒子
+        const particle = currentScene.add.circle(x, y, size, 0xff0000, 0.9);
+        particle.setDepth(550);
+        
+        // 粒子向外飞散
+        const targetX = x + Math.cos(angle) * speed;
+        const targetY = y + Math.sin(angle) * speed;
+        
+        currentScene.tweens.add({
+            targets: particle,
+            x: targetX,
+            y: targetY - 10, // 稍微向上
+            alpha: 0,
+            scale: 0.3,
+            duration: 300 + Math.random() * 200,
+            ease: 'Power2',
+            onComplete: () => {
+                if (particle && particle.active) particle.destroy();
+            }
+        });
+    }
+    
+    // 添加一个闪烁的红色光晕
+    const glow = currentScene.add.circle(x, y, 20, 0xff0000, 0.4);
+    glow.setDepth(549);
+    
+    currentScene.tweens.add({
+        targets: glow,
+        scale: 1.5,
+        alpha: 0,
+        duration: 200,
+        onComplete: () => {
+            if (glow && glow.active) glow.destroy();
+        }
+    });
+}
+
+/* =========================
+   魂兽死亡特效
+========================= */
+function showMonsterDeathEffect(x, y, scale = 1, level = 10) {
+    if (!currentScene) return;
+    
+    // 根据等级决定特效强度
+    const intensity = Math.min(2, 0.5 + level / 50); // 0.5-2.0
+    const particleCount = Math.floor(15 + level / 5); // 15-35个粒子
+    
+    // 颜色根据等级变化（低级偏黄，高级偏紫红）
+    const baseColor = level < 30 ? 0xffaa00 : (level < 60 ? 0xff6600 : (level < 90 ? 0xff00ff : 0xff0000));
+    
+    // 1. 闪光效果
+    const flash = currentScene.add.circle(x, y, 30 * scale, 0xffffff, 0.9);
+    flash.setDepth(600);
+    currentScene.tweens.add({
+        targets: flash,
+        scale: 2.5 * intensity,
+        alpha: 0,
+        duration: 200,
+        onComplete: () => { if (flash && flash.active) flash.destroy(); }
+    });
+    
+    // 2. 爆炸光环
+    const ring = currentScene.add.circle(x, y, 20 * scale, baseColor, 0);
+    ring.setStrokeStyle(4, baseColor, 1);
+    ring.setDepth(599);
+    currentScene.tweens.add({
+        targets: ring,
+        scale: 3 * intensity,
+        alpha: 0,
+        duration: 400,
+        onComplete: () => { if (ring && ring.active) ring.destroy(); }
+    });
+    
+    // 3. 粒子爆散
+    for (let i = 0; i < particleCount; i++) {
+        const angle = (i / particleCount) * Math.PI * 2 + Math.random() * 0.3;
+        const speed = (40 + Math.random() * 60) * intensity;
+        const size = (3 + Math.random() * 4) * scale;
+        const color = Phaser.Display.Color.Interpolate.ColorWithColor(
+            Phaser.Display.Color.ValueToColor(baseColor),
+            Phaser.Display.Color.ValueToColor(0xffff00),
+            100,
+            Math.floor(Math.random() * 100)
+        );
+        const particleColor = Phaser.Display.Color.GetColor(color.r, color.g, color.b);
+        
+        const particle = currentScene.add.circle(x, y, size, particleColor, 0.9);
+        particle.setDepth(598);
+        
+        const targetX = x + Math.cos(angle) * speed;
+        const targetY = y + Math.sin(angle) * speed - 20; // 稍微向上
+        
+        currentScene.tweens.add({
+            targets: particle,
+            x: targetX,
+            y: targetY,
+            alpha: 0,
+            scale: 0.2,
+            duration: 400 + Math.random() * 300,
+            ease: 'Power2',
+            onComplete: () => { if (particle && particle.active) particle.destroy(); }
+        });
+    }
+    
+    // 4. 灵魂升腾效果（向上飘散的光点）
+    for (let i = 0; i < 8; i++) {
+        const offsetX = (Math.random() - 0.5) * 40 * scale;
+        const soul = currentScene.add.circle(x + offsetX, y, 4, 0xaaffff, 0.8);
+        soul.setDepth(597);
+        
+        currentScene.tweens.add({
+            targets: soul,
+            y: y - 80 - Math.random() * 40,
+            x: x + offsetX + (Math.random() - 0.5) * 30,
+            alpha: 0,
+            scale: 0.3,
+            duration: 600 + Math.random() * 400,
+            delay: i * 50,
+            ease: 'Power1',
+            onComplete: () => { if (soul && soul.active) soul.destroy(); }
+        });
+    }
+    
+    // 5. 地面冲击波（高等级魂兽）
+    if (level >= 50) {
+        const shockwave = currentScene.add.circle(x, y + 10, 10, 0x000000, 0);
+        shockwave.setStrokeStyle(2, 0x888888, 0.6);
+        shockwave.setDepth(400);
+        
+        currentScene.tweens.add({
+            targets: shockwave,
+            scaleX: 4 * intensity,
+            scaleY: 1.5 * intensity,
+            alpha: 0,
+            duration: 500,
+            onComplete: () => { if (shockwave && shockwave.active) shockwave.destroy(); }
+        });
+    }
+}
+
+/* =========================
+   魂兽蓄力条（远程技能）
+========================= */
+function showMonsterCharge(monsterId, chargeTime, skill) {
+    if (!currentScene || !monsters[monsterId]) return;
+    
+    const monster = monsters[monsterId];
+    const elementColors = {
+        fire: 0xff4400,
+        water: 0x4444ff,
+        wood: 0x44ff44,
+        earth: 0xaa8844,
+        metal: 0xcccccc
+    };
+    
+    const color = elementColors[skill?.element] || 0xff8800;
+    
+    // 创建蓄力条背景
+    const barWidth = 40;
+    const barHeight = 6;
+    const barBg = currentScene.add.graphics();
+    barBg.setDepth(600);
+    
+    // 创建蓄力条填充
+    const barFill = currentScene.add.graphics();
+    barFill.setDepth(601);
+    
+    // 显示技能名称
+    const skillName = currentScene.add.text(0, 0, skill?.name || '蓄力', {
+        fontSize: '12px',
+        fill: '#ffff00',
+        stroke: '#000',
+        strokeThickness: 2
+    }).setOrigin(0.5).setDepth(602);
+    
+    // 蓄力粒子效果
+    let particles = [];
+    
+    let progress = 0;
+    const step = 1 / (chargeTime / 50);
+    
+    const chargeTimer = currentScene.time.addEvent({
+        delay: 50,
+        callback: () => {
+            if (!monsters[monsterId]) {
+                // 怪物已死亡，清理
+                chargeTimer.destroy();
+                if (barBg && barBg.active) barBg.destroy();
+                if (barFill && barFill.active) barFill.destroy();
+                if (skillName && skillName.active) skillName.destroy();
+                particles.forEach(p => p && p.active && p.destroy());
+                return;
+            }
+            
+            const m = monsters[monsterId];
+            const x = m.x;
+            const y = m.y - 50; // 在怪物头顶
+            
+            progress = Math.min(progress + step, 1);
+            
+            // 更新背景
+            barBg.clear();
+            barBg.fillStyle(0x000000, 0.7);
+            barBg.fillRect(x - barWidth/2 - 2, y - barHeight/2 - 2, barWidth + 4, barHeight + 4);
+            barBg.lineStyle(1, 0xffffff, 0.5);
+            barBg.strokeRect(x - barWidth/2 - 2, y - barHeight/2 - 2, barWidth + 4, barHeight + 4);
+            
+            // 更新填充
+            barFill.clear();
+            barFill.fillStyle(color, 0.9);
+            barFill.fillRect(x - barWidth/2, y - barHeight/2, barWidth * progress, barHeight);
+            
+            // 更新技能名称位置
+            skillName.setPosition(x, y - 15);
+            
+            // 添加蓄力粒子
+            if (Math.random() < 0.4) {
+                const angle = Math.random() * Math.PI * 2;
+                const dist = 20 + Math.random() * 15;
+                const particle = currentScene.add.circle(
+                    m.x + Math.cos(angle) * dist,
+                    m.y + Math.sin(angle) * dist,
+                    2 + Math.random() * 2,
+                    color, 0.8
+                ).setDepth(599);
+                particles.push(particle);
+                
+                // 粒子向怪物中心移动
+                currentScene.tweens.add({
+                    targets: particle,
+                    x: m.x,
+                    y: m.y,
+                    alpha: 0,
+                    scale: 0.3,
+                    duration: 300,
+                    onComplete: () => {
+                        if (particle && particle.active) particle.destroy();
+                    }
+                });
+            }
+        },
+        repeat: Math.floor(chargeTime / 50)
+    });
+    
+    // 蓄力结束后销毁
+    currentScene.time.delayedCall(chargeTime + 100, () => {
+        chargeTimer.destroy();
+        if (barBg && barBg.active) barBg.destroy();
+        if (barFill && barFill.active) barFill.destroy();
+        if (skillName && skillName.active) skillName.destroy();
+        particles.forEach(p => p && p.active && p.destroy());
+    });
 }
 
 /* =========================
@@ -5684,6 +7184,613 @@ function showSkillEffect(data) {
 }
 
 /* =========================
+   键盘控制支持
+========================= */
+function initKeyboardControls() {
+    // 按下按键
+    window.addEventListener('keydown', (e) => {
+        const key = e.key.toLowerCase();
+        
+        // WASD 移动
+        if (key === 'w') keysPressed.w = true;
+        if (key === 'a') keysPressed.a = true;
+        if (key === 's') keysPressed.s = true;
+        if (key === 'd') keysPressed.d = true;
+        
+        // 防止在输入框中触发
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        
+        // 空格 - 攻击最近敌人
+        if (key === ' ') {
+            e.preventDefault();
+            performGamepadAttack();
+        }
+        
+        // E - 拾取
+        if (key === 'e' && nearbyItem) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({
+                    type: "pickup",
+                    itemId: nearbyItem.id
+                }));
+            }
+        }
+        
+        // Q - 翻滚
+        if (key === 'q') {
+            const dodgeAngle = Math.atan2(moveDir.y || 0, moveDir.x || 1);
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({
+                    type: 'dodge_roll',
+                    angle: dodgeAngle
+                }));
+            }
+        }
+        
+        // M - 地图
+        if (key === 'm') {
+            toggleMap(currentScene);
+        }
+        
+        // I - 背包
+        if (key === 'i') {
+            toggleInventory(currentScene);
+        }
+        
+        // R - 显示魂环
+        if (key === 'r') {
+            toggleRingsDisplay();
+        }
+        
+        // 数字键 1-0 使用技能
+        if (key >= '1' && key <= '9') {
+            const skillIndex = parseInt(key) - 1;
+            if (playerStats.skills && playerStats.skills[skillIndex]) {
+                useSkillByIndex(skillIndex, attackJoystick.angle || 0);
+            }
+        }
+        if (key === '0') {
+            if (playerStats.skills && playerStats.skills[9]) {
+                useSkillByIndex(9, attackJoystick.angle || 0);
+            }
+        }
+    });
+    
+    // 松开按键
+    window.addEventListener('keyup', (e) => {
+        const key = e.key.toLowerCase();
+        if (key === 'w') keysPressed.w = false;
+        if (key === 'a') keysPressed.a = false;
+        if (key === 's') keysPressed.s = false;
+        if (key === 'd') keysPressed.d = false;
+    });
+}
+
+// 处理键盘移动输入
+function handleKeyboardInput() {
+    let kx = 0, ky = 0;
+    if (keysPressed.w) ky -= 1;
+    if (keysPressed.s) ky += 1;
+    if (keysPressed.a) kx -= 1;
+    if (keysPressed.d) kx += 1;
+    
+    // 如果有键盘输入
+    if (kx !== 0 || ky !== 0) {
+        // 归一化斜向移动
+        const len = Math.hypot(kx, ky);
+        moveDir.x = kx / len;
+        moveDir.y = ky / len;
+    } else {
+        // 没有键盘输入时，只有在没有使用摇杆和手柄时才停止
+        // 检查触屏摇杆是否在拖动
+        const joystickDragging = currentScene?.moveJoystickBase && 
+            (currentScene.moveJoystickStick?.x !== currentScene.moveJoystickBase?.x ||
+             currentScene.moveJoystickStick?.y !== currentScene.moveJoystickBase?.y);
+        
+        // 如果摇杆没在用，且手柄没连接或手柄左摇杆没输入
+        if (!joystickDragging && !gamepadConnected) {
+            moveDir.x = 0;
+            moveDir.y = 0;
+        }
+    }
+}
+
+/* =========================
+   手柄控制支持
+========================= */
+function initGamepad() {
+    // 监听手柄连接
+    window.addEventListener('gamepadconnected', (e) => {
+        console.log('[Gamepad] 手柄已连接:', e.gamepad.id);
+        gamepadConnected = true;
+        gamepadIndex = e.gamepad.index;
+        showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 60, 
+            '🎮 手柄已连接', 0x00FF00);
+        createGamepadSkillHighlight();
+    });
+    
+    window.addEventListener('gamepaddisconnected', (e) => {
+        console.log('[Gamepad] 手柄已断开');
+        gamepadConnected = false;
+        gamepadIndex = null;
+        if (players[playerId]) {
+            showFloatingText(players[playerId].x, players[playerId].y - 60, 
+                '🎮 手柄已断开', 0xFF6666);
+        }
+        if (gamepadSkillHighlight) {
+            gamepadSkillHighlight.destroy();
+            gamepadSkillHighlight = null;
+        }
+    });
+}
+
+// 创建技能高亮指示器
+function createGamepadSkillHighlight() {
+    if (!currentScene || gamepadSkillHighlight) return;
+    
+    gamepadSkillHighlight = currentScene.add.graphics();
+    gamepadSkillHighlight.setScrollFactor(0);
+    gamepadSkillHighlight.setDepth(1100);
+    updateGamepadSkillHighlight();
+}
+
+// 更新技能高亮位置
+function updateGamepadSkillHighlight() {
+    if (!gamepadSkillHighlight || !gamepadConnected) return;
+    if (skillButtons.length === 0) return;
+    
+    gamepadSkillHighlight.clear();
+    gamepadSkillHighlight.lineStyle(3, 0xFFFF00, 1);
+    
+    const btn = skillButtons[gamepadSelectedSkill];
+    if (btn && btn.bg) {
+        const x = btn.bg.x;
+        const y = btn.bg.y;
+        gamepadSkillHighlight.strokeRect(x - 27, y - 27, 54, 54);
+    }
+}
+
+// 检测按钮是否刚按下（防抖）
+function isButtonJustPressed(gp, btnIndex, debounceMs = 200) {
+    const now = Date.now();
+    const key = `btn_${btnIndex}`;
+    
+    if (gp.buttons[btnIndex]?.pressed) {
+        if (!lastButtonPress[key] || now - lastButtonPress[key] > debounceMs) {
+            lastButtonPress[key] = now;
+            return true;
+        }
+    } else {
+        lastButtonPress[key] = 0;
+    }
+    return false;
+}
+
+function handleGamepadInput() {
+    if (!gamepadConnected || gamepadIndex === null) return;
+    if (isTraining || isControlled || isDying) return;
+    
+    const gamepads = navigator.getGamepads();
+    const gp = gamepads[gamepadIndex];
+    if (!gp) return;
+    
+    const now = Date.now();
+    const deadzone = 0.2;
+    
+    // ========== 左摇杆 - 移动 ==========
+    let lx = gp.axes[0] || 0;
+    let ly = gp.axes[1] || 0;
+    if (Math.abs(lx) < deadzone) lx = 0;
+    if (Math.abs(ly) < deadzone) ly = 0;
+    moveDir.x = lx;
+    moveDir.y = ly;
+    
+    // ========== 右摇杆 - 瞄准 ==========
+    let rx = gp.axes[2] || 0;
+    let ry = gp.axes[3] || 0;
+    if (Math.abs(rx) < deadzone) rx = 0;
+    if (Math.abs(ry) < deadzone) ry = 0;
+    
+    // 判断是否在瞄准
+    gamepadAiming = (rx !== 0 || ry !== 0);
+    if (gamepadAiming) {
+        gamepadAimAngle = Math.atan2(ry, rx);
+        attackJoystick.angle = gamepadAimAngle;
+        
+        // 显示瞄准指示器
+        if (attackJoystick.aimIndicator && players[playerId]) {
+            const player = players[playerId];
+            const aimDistance = getAttackRange();
+            attackJoystick.aimIndicator.x = player.x + Math.cos(gamepadAimAngle) * aimDistance;
+            attackJoystick.aimIndicator.y = player.y + Math.sin(gamepadAimAngle) * aimDistance;
+            attackJoystick.aimIndicator.setAngle(gamepadAimAngle * (180 / Math.PI));
+            attackJoystick.aimIndicator.setVisible(true);
+        }
+    } else {
+        // 隐藏瞄准指示器
+        if (attackJoystick.aimIndicator) {
+            attackJoystick.aimIndicator.setVisible(false);
+        }
+    }
+    
+    // ========== A键 (buttons[0]) - 拾取 ==========
+    if (isButtonJustPressed(gp, 0)) {
+        if (nearbyItem && socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+                type: "pickup",
+                itemId: nearbyItem.id
+            }));
+        }
+    }
+    
+    // ========== B键 (buttons[1]) - 背包 ==========
+    if (isButtonJustPressed(gp, 1)) {
+        toggleInventory(currentScene);
+    }
+    
+    // ========== X键 (buttons[2]) - 显示魂环 ==========
+    if (isButtonJustPressed(gp, 2)) {
+        toggleRingsDisplay();
+    }
+    
+    // ========== Y键 (buttons[3]) - 地图 ==========
+    if (isButtonJustPressed(gp, 3)) {
+        toggleMap(currentScene);
+    }
+    
+    // ========== LB (buttons[4]) - 向左选择技能 ==========
+    if (isButtonJustPressed(gp, 4)) {
+        const maxSkills = playerStats.skills?.length || 0;
+        if (maxSkills > 0) {
+            gamepadSelectedSkill = (gamepadSelectedSkill - 1 + maxSkills) % maxSkills;
+            updateGamepadSkillHighlight();
+            showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+                `技能: ${playerStats.skills[gamepadSelectedSkill]?.name || '无'}`, 0xFFFF00);
+        }
+    }
+    
+    // ========== RB (buttons[5]) - 确定/使用选中技能 ==========
+    if (isButtonJustPressed(gp, 6)){
+        const skill = playerStats.skills?.[gamepadSelectedSkill];
+        if (skill) {
+            // 检查技能是否需要瞄准
+            const needsAim = skill.type === 'attack' || skill.range > 0;
+            if (needsAim && !gamepadAiming) {
+                // 需要瞄准但没瞄准，提示
+                showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+                    '请用右摇杆瞄准后释放', 0xFF6666);
+            } else {
+                useSkillByIndex(gamepadSelectedSkill, gamepadAimAngle);
+            }
+        }
+    }
+    
+    // ========== LT (buttons[6]) - 攻击 ==========
+    if (isButtonJustPressed(gp, 7, 300)) {
+        if (gamepadAiming) {
+            // 瞄准状态：向瞄准方向攻击
+            performDirectionalAttack(gamepadAimAngle);
+        } else {
+            // 非瞄准状态：攻击最近敌人
+            performGamepadAttack();
+        }
+    }
+    
+    // ========== RT (buttons[7]) - 向右选择技能 ==========
+    if (isButtonJustPressed(gp, 5)) {
+        const maxSkills = playerStats.skills?.length || 0;
+        if (maxSkills > 0) {
+            gamepadSelectedSkill = (gamepadSelectedSkill + 1) % maxSkills;
+            updateGamepadSkillHighlight();
+            showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+                `技能: ${playerStats.skills[gamepadSelectedSkill]?.name || '无'}`, 0xFFFF00);
+        }
+    }
+    
+    // ========== P2 (buttons[8]) - 吸收魂环 ==========
+    if (isButtonJustPressed(gp, 8)) {
+        if (nearbyRing && socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+                type: 'absorb_ring',
+                ringId: nearbyRing.id
+            }));
+        }
+    }
+    
+    // ========== P1 (buttons[9]) - 翻滚 ==========
+    if (isButtonJustPressed(gp, 9, 1500)) {
+        const dodgeAngle = gamepadAiming ? gamepadAimAngle : Math.atan2(moveDir.y || 0, moveDir.x || 1);
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+                type: 'dodge_roll',
+                angle: dodgeAngle
+            }));
+        }
+    }
+    
+    // ========== 方向键 - 背包导航 ==========
+    if (inventoryPanel && inventoryPanel.visible) {
+        handleGamepadInventoryNavigation(gp);
+    }
+}
+
+// 方向键背包导航
+function handleGamepadInventoryNavigation(gp) {
+    const now = Date.now();
+    if (now - lastDpadPress < 200) return;
+    
+    // 获取背包中的可交互按钮列表
+    const buttons = getInventoryButtons();
+    if (buttons.length === 0) return;
+    
+    let moved = false;
+    
+    // 方向键：buttons[12]=上, buttons[13]=下, buttons[14]=左, buttons[15]=右
+    if (gp.buttons[12]?.pressed) { // 上
+        lastDpadPress = now;
+        gamepadInventoryCursor.y = Math.max(0, gamepadInventoryCursor.y - 1);
+        moved = true;
+    }
+    if (gp.buttons[13]?.pressed) { // 下
+        lastDpadPress = now;
+        gamepadInventoryCursor.y = Math.min(Math.ceil(buttons.length / 2) - 1, gamepadInventoryCursor.y + 1);
+        moved = true;
+    }
+    if (gp.buttons[14]?.pressed) { // 左
+        lastDpadPress = now;
+        gamepadInventoryCursor.x = Math.max(0, gamepadInventoryCursor.x - 1);
+        moved = true;
+    }
+    if (gp.buttons[15]?.pressed) { // 右
+        lastDpadPress = now;
+        gamepadInventoryCursor.x = Math.min(1, gamepadInventoryCursor.x + 1);
+        moved = true;
+    }
+    
+    // 计算当前选中的按钮索引
+    const selectedIndex = gamepadInventoryCursor.y * 2 + gamepadInventoryCursor.x;
+    
+    // 更新高亮显示
+    if (moved) {
+        updateInventoryHighlight(buttons, selectedIndex);
+    }
+    
+    // A键(0)确认选择
+    if (isButtonJustPressed(gp, 0)) {
+        if (selectedIndex < buttons.length && buttons[selectedIndex]) {
+            // 触发按钮点击
+            buttons[selectedIndex].emit('pointerdown');
+        }
+    }
+}
+
+// 获取背包中的可交互按钮
+function getInventoryButtons() {
+    if (!inventoryPanel || !inventoryPanel.visible) return [];
+    
+    const buttons = [];
+    // 按顺序添加按钮：吃肉、回血药、回蓝药、商店、关闭
+    if (inventoryPanel.eatMeatBtn && inventoryPanel.eatMeatBtn.visible) buttons.push(inventoryPanel.eatMeatBtn);
+    if (inventoryPanel.useHealthBtn && inventoryPanel.useHealthBtn.visible) buttons.push(inventoryPanel.useHealthBtn);
+    if (inventoryPanel.useManaBtn && inventoryPanel.useManaBtn.visible) buttons.push(inventoryPanel.useManaBtn);
+    if (inventoryPanel.shopBtn && inventoryPanel.shopBtn.visible) buttons.push(inventoryPanel.shopBtn);
+    if (inventoryPanel.closeBtn && inventoryPanel.closeBtn.visible) buttons.push(inventoryPanel.closeBtn);
+    
+    // 添加魂骨吸收按钮
+    if (inventoryPanel.absorbButtons) {
+        inventoryPanel.absorbButtons.forEach(btn => {
+            if (btn && btn.visible) buttons.push(btn);
+        });
+    }
+    
+    return buttons;
+}
+
+// 更新背包高亮显示
+function updateInventoryHighlight(buttons, selectedIndex) {
+    // 移除所有按钮的高亮
+    buttons.forEach((btn, i) => {
+        if (btn && btn.setStyle) {
+            // 恢复原始样式
+            if (i === selectedIndex) {
+                btn.setStyle({ backgroundColor: '#FFD700' }); // 金色高亮
+            } else {
+                // 根据按钮类型恢复原色
+                if (btn === inventoryPanel.eatMeatBtn) btn.setStyle({ backgroundColor: '#8B4513' });
+                else if (btn === inventoryPanel.useHealthBtn) btn.setStyle({ backgroundColor: '#DC143C' });
+                else if (btn === inventoryPanel.useManaBtn) btn.setStyle({ backgroundColor: '#1E90FF' });
+                else if (btn === inventoryPanel.shopBtn) btn.setStyle({ backgroundColor: '#228B22' });
+                else btn.setStyle({ backgroundColor: '#333' });
+            }
+        }
+    });
+    
+    // 显示当前选中的按钮名称
+    if (selectedIndex < buttons.length && buttons[selectedIndex]) {
+        const btnText = buttons[selectedIndex].text || '按钮';
+        showFloatingText(
+            currentScene?.scale.width / 2 || 400,
+            currentScene?.scale.height / 2 - 150 || 150,
+            `选中: ${btnText}`,
+            0xFFD700
+        );
+    }
+}
+
+// 向指定方向攻击
+function performDirectionalAttack(angle) {
+    if (!playerId || !players[playerId]) return;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    
+    const player = players[playerId];
+    const attackRange = getAttackRange();
+    
+    // 在瞄准方向上找最近的怪物
+    let bestTarget = null;
+    let bestScore = -1;
+    
+    for (let mid in monsters) {
+        const m = monsters[mid];
+        if (!m || !m.active) continue;
+        
+        const dist = Math.hypot(m.x - player.x, m.y - player.y);
+        if (dist > attackRange * 1.5) continue;
+        
+        // 计算怪物相对于玩家的角度
+        const monsterAngle = Math.atan2(m.y - player.y, m.x - player.x);
+        let angleDiff = Math.abs(monsterAngle - angle);
+        if (angleDiff > Math.PI) angleDiff = 2 * Math.PI - angleDiff;
+        
+        // 角度差越小、距离越近，分数越高
+        if (angleDiff < Math.PI / 3) { // 60度范围内
+            const score = (1 - angleDiff / Math.PI) * (1 - dist / (attackRange * 1.5));
+            if (score > bestScore) {
+                bestScore = score;
+                bestTarget = mid;
+            }
+        }
+    }
+    
+    if (bestTarget) {
+        socket.send(JSON.stringify({
+            type: 'attack',
+            targetId: bestTarget
+        }));
+        
+        // 播放攻击动画
+        if (player.weaponSprite && currentScene) {
+            currentScene.tweens.add({
+                targets: player.weaponSprite,
+                angle: 45,
+                duration: 100,
+                yoyo: true
+            });
+        }
+    }
+}
+
+function performGamepadAttack() {
+    if (!playerId || !players[playerId]) return;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    
+    const player = players[playerId];
+    
+    // 找最近的怪物
+    let nearestMonster = null;
+    let nearestDist = getAttackRange();
+    
+    for (let mid in monsters) {
+        const m = monsters[mid];
+        if (!m || !m.active) continue;
+        const dist = Math.hypot(m.x - player.x, m.y - player.y);
+        if (dist < nearestDist) {
+            nearestDist = dist;
+            nearestMonster = mid;
+        }
+    }
+    
+    if (nearestMonster) {
+        socket.send(JSON.stringify({
+            type: 'attack',
+            targetId: nearestMonster
+        }));
+        
+        // 播放攻击动画
+        if (player.weaponSprite && currentScene) {
+            currentScene.tweens.add({
+                targets: player.weaponSprite,
+                angle: 45,
+                duration: 100,
+                yoyo: true
+            });
+        }
+    }
+}
+
+// 切换魂环显示
+function toggleRingsDisplay() {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (!players[playerId]) return;
+    
+    const newState = !players[playerId].ringsDisplayed;
+    socket.send(JSON.stringify({
+        type: 'rings_toggle',
+        ringsDisplayed: newState
+    }));
+}
+
+function useSkillByIndex(index, angle) {
+    if (isDying) return; // 濒死状态不能使用技能
+    
+    // 使用skillButtons中的技能数据，与useSkill保持一致
+    const btn = skillButtons[index];
+    if (!btn || !btn.skill) {
+        // 如果skillButtons没有，尝试从playerStats获取
+        if (!playerStats.skills || !playerStats.skills[index]) {
+            showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+                '没有该技能', 0xFF6666);
+            return;
+        }
+    }
+    
+    const skill = btn?.skill || playerStats.skills[index];
+    if (!skill) return;
+    
+    const now = Date.now();
+    const cooldown = getSkillCooldown(index); // 使用槽位固定冷却
+    
+    if (skillCooldowns[skill.id] && now - skillCooldowns[skill.id] < cooldown) {
+        const remaining = Math.ceil((cooldown - (now - skillCooldowns[skill.id])) / 1000);
+        showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+            `冷却中 ${remaining}秒`, 0xFF6666);
+        return;
+    }
+    
+    // 检查MP
+    const mpCost = skill.mpCost || 20;
+    if (playerStats.mp < mpCost) {
+        showFloatingText(players[playerId]?.x || 400, (players[playerId]?.y || 300) - 40, 
+            'MP不足', 0xff6666);
+        return;
+    }
+    
+    // 判断技能类型
+    const skillType = skill.type;
+    
+    // 增益类和治疗类技能：立即释放
+    if (skillType === 'buff' || skillType === 'heal' || skillType === 'hot') {
+        // 立即释放
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+                type: 'use_skill',
+                skillId: skill.id,
+                skillIndex: index
+            }));
+            skillCooldowns[skill.id] = now;
+            updateSkillCooldown(index);
+            if (players[playerId]) {
+                showSkillCastEffect(players[playerId].x, players[playerId].y, skill);
+            }
+        }
+    } else {
+        // 攻击类技能：需要方向
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({
+                type: 'use_skill',
+                skillId: skill.id,
+                skillIndex: index,
+                angle: angle
+            }));
+            skillCooldowns[skill.id] = now;
+            updateSkillCooldown(index);
+            if (players[playerId]) {
+                showSkillCastEffect(players[playerId].x, players[playerId].y, skill);
+            }
+        }
+    }
+}
+
+/* =========================
    虚拟摇杆实现（移动）
 ========================= */
 function createJoystick(scene) {
@@ -6067,36 +8174,74 @@ function showRingsAroundPlayer(scene) {
     const player = players[playerId];
     const ringCount = playerStats.soulRings.length;
     
+    // 魂环从脚下升起的动画效果
     playerStats.soulRings.forEach((ring, index) => {
         const { spriteKey, animKey } = getRingColorAndKey(ring.level);
         
-        // 计算魂环大小（等级越高越大）- 192x192精灵图需要缩小
-        const baseScale = 0.2;
-        const scaleIncrement = 0.06;
-        const scale = baseScale + (index * scaleIncrement);
+        // 等级越高魂环越大
+        const baseScale = 0.25;
+        const scaleIncrement = 0.04;
+        const targetScale = baseScale + (index * scaleIncrement);
         
-        // 计算魂环位置（环绕玩家）
-        const angle = (index / ringCount) * Math.PI * 2;
-        const radius = 40 + (index * 5);  // 等级越高，半径越大
+        // 垂直排列：从脚下往上，第一个魂环在最下面
+        const verticalSpacing = 16;
+        const baseY = 25;
+        const targetYOffset = baseY - (index * verticalSpacing);
         
-        // 创建魂环精灵
+        // 旋转半径（椭圆轨道）
+        const orbitRadiusX = 35 + (index * 3); // 水平半径
+        const orbitRadiusY = 8 + (index * 2);  // 垂直半径（压扁效果）
+        
+        // 创建魂环精灵（初始在脚下）
         const ringSprite = scene.add.sprite(
-            player.x + Math.cos(angle) * radius,
-            player.y + Math.sin(angle) * radius,
+            player.x,
+            player.y + baseY + 50,
             spriteKey
         );
         
-        ringSprite.setScale(scale);
-        ringSprite.setDepth(player.depth - 1);  // 显示在玩家下方
-        ringSprite.setAlpha(0.8);
-        
-        // 播放动画
+        ringSprite.setScale(0.1);
+        ringSprite.setDepth(player.depth + 10 - index);
+        ringSprite.setAlpha(0);
         ringSprite.play(animKey);
         
-        // 保存引用
+        // 保存参数
         ringSprite.ringIndex = index;
         ringSprite.ringData = ring;
+        ringSprite.targetYOffset = targetYOffset;
+        ringSprite.targetScale = targetScale;
+        ringSprite.orbitRadiusX = orbitRadiusX;
+        ringSprite.orbitRadiusY = orbitRadiusY;
+        ringSprite.orbitSpeed = 1.5 - (index * 0.08); // 内圈转得快一点
+        ringSprite.orbitPhase = (index / ringCount) * Math.PI * 2; // 初始相位错开
+        ringSprite.isRising = true; // 标记正在升起
         displayedRings.push(ringSprite);
+        
+        // 升起动画
+        scene.tweens.add({
+            targets: ringSprite,
+            y: player.y + targetYOffset,
+            scaleX: targetScale,
+            scaleY: targetScale * 0.4,
+            alpha: 0.6, // 更透明
+            duration: 400,
+            delay: index * 100,
+            ease: 'Back.easeOut',
+            onComplete: () => {
+                ringSprite.isRising = false; // 升起完成
+            }
+        });
+    });
+    
+    // 冲击波效果
+    const shockwave = scene.add.circle(player.x, player.y + 20, 10, 0xffffff, 0.5);
+    shockwave.setDepth(player.depth - 1);
+    scene.tweens.add({
+        targets: shockwave,
+        radius: 80,
+        alpha: 0,
+        duration: 500,
+        ease: 'Cubic.easeOut',
+        onComplete: () => shockwave.destroy()
     });
 }
 
@@ -6104,29 +8249,59 @@ function showRingsAroundPlayer(scene) {
 function hideRingsAroundPlayer() {
     displayedRings.forEach(ring => {
         if (ring && ring.destroy) {
-            ring.destroy();
+            if (currentScene) {
+                currentScene.tweens.add({
+                    targets: ring,
+                    y: ring.y + 50,
+                    scaleX: 0.1,
+                    scaleY: 0.1,
+                    alpha: 0,
+                    duration: 200,
+                    onComplete: () => ring.destroy()
+                });
+            } else {
+                ring.destroy();
+            }
         }
     });
     displayedRings = [];
 }
 
-// 更新魂环位置（跟随玩家）
+// 更新魂环位置（跟随玩家 + 围绕旋转）
 function updateDisplayedRings() {
     if (!ringsDisplayed || displayedRings.length === 0) return;
     if (!playerId || !players[playerId]) return;
     
     const player = players[playerId];
-    const ringCount = displayedRings.length;
+    const time = Date.now() / 1000;
     
     displayedRings.forEach((ringSprite, index) => {
         if (!ringSprite || !ringSprite.active) return;
+        if (ringSprite.isRising) return; // 升起动画中不更新位置
         
-        // 计算环绕位置
-        const angle = (index / ringCount) * Math.PI * 2 + (Date.now() / 1000);  // 缓慢旋转
-        const radius = 40 + (index * 5);
+        // 计算椭圆轨道位置（围绕玩家旋转）
+        const angle = time * ringSprite.orbitSpeed + ringSprite.orbitPhase;
+        const orbitX = Math.cos(angle) * ringSprite.orbitRadiusX;
+        const orbitY = Math.sin(angle) * ringSprite.orbitRadiusY;
         
-        ringSprite.x = player.x + Math.cos(angle) * radius;
-        ringSprite.y = player.y + Math.sin(angle) * radius;
+        // 跟随玩家位置 + 轨道偏移
+        ringSprite.x = player.x + orbitX;
+        ringSprite.y = player.y + ringSprite.targetYOffset + orbitY;
+        
+        // 根据轨道位置调整深度（前面的显示在上层）
+        const depthOffset = Math.sin(angle) > 0 ? 5 : -5;
+        ringSprite.setDepth(player.depth + 10 - index + depthOffset);
+        
+        // 根据轨道位置调整透明度（后面的更透明）
+        const alphaOffset = Math.sin(angle) * 0.15;
+        ringSprite.setAlpha(0.5 + alphaOffset);
+        
+        // 根据轨道位置调整缩放（模拟远近）
+        const scaleOffset = Math.sin(angle) * 0.05;
+        ringSprite.setScale(
+            ringSprite.targetScale + scaleOffset,
+            (ringSprite.targetScale + scaleOffset) * 0.4
+        );
     });
 }
 
@@ -6421,26 +8596,37 @@ function showRingsForOtherPlayer(otherPlayerId, soulRings) {
     soulRings.forEach((ring, index) => {
         const { spriteKey, animKey } = getRingColorAndKey(ring.level);
         
-        // 192x192精灵图需要缩小
-        const baseScale = 0.17;
-        const scaleIncrement = 0.03;
-        const scale = baseScale + (index * scaleIncrement);
+        // 等级越高魂环越大
+        const baseScale = 0.22;
+        const scaleIncrement = 0.035;
+        const targetScale = baseScale + (index * scaleIncrement);
         
-        const angle = (index / ringCount) * Math.PI * 2;
-        const radius = 40 + (index * 5);
+        const verticalSpacing = 14;
+        const baseY = 22;
+        const targetYOffset = baseY - (index * verticalSpacing);
+        
+        // 旋转轨道参数
+        const orbitRadiusX = 30 + (index * 2.5);
+        const orbitRadiusY = 7 + (index * 1.5);
         
         const ringSprite = currentScene.add.sprite(
-            otherPlayer.x + Math.cos(angle) * radius,
-            otherPlayer.y + Math.sin(angle) * radius,
+            otherPlayer.x,
+            otherPlayer.y + targetYOffset,
             spriteKey
         );
         
-        ringSprite.setScale(scale);
-        ringSprite.setDepth(otherPlayer.depth - 1);
-        ringSprite.setAlpha(0.8);
+        ringSprite.setScale(targetScale, targetScale * 0.4);
+        ringSprite.setDepth(otherPlayer.depth + 10 - index);
+        ringSprite.setAlpha(0.5);
         ringSprite.play(animKey);
         ringSprite.ringIndex = index;
         ringSprite.ownerId = otherPlayerId;
+        ringSprite.targetYOffset = targetYOffset;
+        ringSprite.targetScale = targetScale;
+        ringSprite.orbitRadiusX = orbitRadiusX;
+        ringSprite.orbitRadiusY = orbitRadiusY;
+        ringSprite.orbitSpeed = 1.5 - (index * 0.08);
+        ringSprite.orbitPhase = (index / ringCount) * Math.PI * 2;
         
         otherPlayersRings[otherPlayerId].push(ringSprite);
     });
@@ -6467,14 +8653,1854 @@ function updateOtherPlayersRings() {
         const rings = otherPlayersRings[otherPlayerId];
         const ringCount = rings.length;
         
+        const time = Date.now() / 1000;
+        
         rings.forEach((ringSprite, index) => {
             if (!ringSprite || !ringSprite.active) return;
             
-            const angle = (index / ringCount) * Math.PI * 2 + (Date.now() / 1000);
-            const radius = 40 + (index * 5);
+            // 计算椭圆轨道位置
+            const angle = time * ringSprite.orbitSpeed + ringSprite.orbitPhase;
+            const orbitX = Math.cos(angle) * ringSprite.orbitRadiusX;
+            const orbitY = Math.sin(angle) * ringSprite.orbitRadiusY;
             
-            ringSprite.x = otherPlayer.x + Math.cos(angle) * radius;
-            ringSprite.y = otherPlayer.y + Math.sin(angle) * radius;
+            // 跟随玩家 + 轨道偏移
+            ringSprite.x = otherPlayer.x + orbitX;
+            ringSprite.y = otherPlayer.y + ringSprite.targetYOffset + orbitY;
+            
+            // 深度和透明度调整
+            const depthOffset = Math.sin(angle) > 0 ? 5 : -5;
+            ringSprite.setDepth(otherPlayer.depth + 10 - index + depthOffset);
+            const alphaOffset = Math.sin(angle) * 0.15;
+            ringSprite.setAlpha(0.45 + alphaOffset);
+            
+            // 缩放调整
+            const scaleOffset = Math.sin(angle) * 0.04;
+            ringSprite.setScale(
+                ringSprite.targetScale + scaleOffset,
+                (ringSprite.targetScale + scaleOffset) * 0.4
+            );
+            ringSprite.angle = Math.sin(time * 0.5 + index * 0.5) * 5;
         });
     }
+}
+
+/* =========================
+   濒死/救援系统
+========================= */
+
+// 显示濒死UI
+function showDyingUI(killedBy, killerLevel, timeLimit) {
+    if (!currentScene) return;
+    
+    // 清除旧UI
+    hideDyingUI();
+    
+    const width = currentScene.scale.width;
+    const height = currentScene.scale.height;
+    const depth = 4500;
+    
+    // 存储所有UI元素
+    dyingUI = { elements: [], countdownTimer: null };
+    
+    // 半透明红色遮罩
+    const overlay = currentScene.add.rectangle(width/2, height/2, width, height, 0x330000, 0.6)
+        .setScrollFactor(0).setDepth(depth);
+    dyingUI.elements.push(overlay);
+    
+    // 濒死标题
+    const title = currentScene.add.text(width/2, height/2 - 100, '💀 濒死状态 💀', {
+        fontSize: '42px',
+        fill: '#ff0000',
+        fontStyle: 'bold',
+        stroke: '#000',
+        strokeThickness: 4
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 1);
+    dyingUI.elements.push(title);
+    
+    // 死因信息
+    const info = currentScene.add.text(width/2, height/2 - 40, 
+        `被 ${killedBy} Lv${killerLevel || '?'} 击倒`, {
+        fontSize: '20px',
+        fill: '#ffffff',
+        stroke: '#000',
+        strokeThickness: 2
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 1);
+    dyingUI.elements.push(info);
+    
+    // 倒计时显示
+    const timeText = currentScene.add.text(width/2, height/2 + 10, 
+        '等待救援中... 30:00', {
+        fontSize: '18px',
+        fill: '#ffaa00',
+        stroke: '#000',
+        strokeThickness: 2
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 1);
+    dyingUI.elements.push(timeText);
+    
+    // 更新倒计时
+    const startTime = Date.now();
+    const countdownTimer = currentScene.time.addEvent({
+        delay: 1000,
+        callback: () => {
+            if (!isDying) {
+                countdownTimer.destroy();
+                return;
+            }
+            const elapsed = Date.now() - startTime;
+            const remaining = Math.max(0, timeLimit - elapsed);
+            const minutes = Math.floor(remaining / 60000);
+            const seconds = Math.floor((remaining % 60000) / 1000);
+            if (timeText && timeText.active) {
+                timeText.setText(`等待救援中... ${minutes}:${seconds.toString().padStart(2, '0')}`);
+            }
+        },
+        loop: true
+    });
+    dyingUI.countdownTimer = countdownTimer;
+    
+    // 求救按钮
+    const sosBtn = currentScene.add.text(width/2 - 100, height/2 + 70, '🆘 发送求救信号', {
+        fontSize: '20px',
+        fill: '#ffffff',
+        backgroundColor: '#cc0000',
+        padding: { x: 20, y: 10 }
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 2).setInteractive({ useHandCursor: true });
+    
+    sosBtn.on('pointerover', () => sosBtn.setStyle({ fill: '#ffff00' }));
+    sosBtn.on('pointerout', () => sosBtn.setStyle({ fill: '#ffffff' }));
+    sosBtn.on('pointerdown', () => {
+        console.log('[SOS] 点击求救按钮');
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: 'request_sos' }));
+            // 显示发送成功提示
+            const successText = currentScene.add.text(width/2, height/2 + 115, '求救信号已发送！', {
+                fontSize: '16px',
+                fill: '#00ff00',
+                stroke: '#000',
+                strokeThickness: 2
+            }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 3);
+            dyingUI.elements.push(successText);
+            currentScene.time.delayedCall(2000, () => {
+                if (successText && successText.active) successText.destroy();
+            });
+        }
+    });
+    dyingUI.elements.push(sosBtn);
+    
+    // 放弃按钮（结束濒死状态，直接死亡）
+    const giveUpBtn = currentScene.add.text(width/2 + 100, height/2 + 70, '💀 放弃挣扎', {
+        fontSize: '20px',
+        fill: '#ffffff',
+        backgroundColor: '#666666',
+        padding: { x: 20, y: 10 }
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 2).setInteractive({ useHandCursor: true });
+    
+    giveUpBtn.on('pointerover', () => giveUpBtn.setStyle({ fill: '#ff6666' }));
+    giveUpBtn.on('pointerout', () => giveUpBtn.setStyle({ fill: '#ffffff' }));
+    giveUpBtn.on('pointerdown', () => {
+        console.log('[DYING] 点击放弃按钮');
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: 'give_up_dying' }));
+        }
+    });
+    dyingUI.elements.push(giveUpBtn);
+    
+    // 提示信息
+    const hint = currentScene.add.text(width/2, height/2 + 150, 
+        '其他玩家靠近你可以进行救援\n被救后恢复10%生命值，支付200金币给救援者', {
+        fontSize: '14px',
+        fill: '#aaaaaa',
+        align: 'center',
+        stroke: '#000',
+        strokeThickness: 1
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(depth + 1);
+    dyingUI.elements.push(hint);
+}
+
+// 隐藏濒死UI
+function hideDyingUI() {
+    if (dyingUI) {
+        if (dyingUI.countdownTimer) {
+            dyingUI.countdownTimer.destroy();
+        }
+        if (dyingUI.elements) {
+            dyingUI.elements.forEach(el => {
+                if (el && el.active) el.destroy();
+            });
+        }
+        dyingUI = null;
+    }
+}
+
+// 添加SOS标记（在地图和世界中）
+function addSosMarker(dyingPlayerId, nickname, x, y, killedBy) {
+    // 移除旧标记
+    removeSosMarker(dyingPlayerId);
+    
+    if (!currentScene) return;
+    
+    // 世界中的SOS标记
+    const sosContainer = currentScene.add.container(x, y);
+    sosContainer.setDepth(500);
+    
+    // 闪烁的SOS图标
+    const sosIcon = currentScene.add.text(0, -60, '🆘', {
+        fontSize: '32px'
+    }).setOrigin(0.5);
+    sosContainer.add(sosIcon);
+    
+    // 玩家名称
+    const nameText = currentScene.add.text(0, -30, nickname, {
+        fontSize: '14px',
+        fill: '#ff0000',
+        stroke: '#000',
+        strokeThickness: 2
+    }).setOrigin(0.5);
+    sosContainer.add(nameText);
+    
+    // 闪烁动画
+    currentScene.tweens.add({
+        targets: sosIcon,
+        alpha: 0.3,
+        duration: 500,
+        yoyo: true,
+        repeat: -1
+    });
+    
+    // 上下浮动
+    currentScene.tweens.add({
+        targets: sosContainer,
+        y: y - 10,
+        duration: 1000,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+    });
+    
+    sosMarkers[dyingPlayerId] = {
+        container: sosContainer,
+        x: x,
+        y: y,
+        nickname: nickname
+    };
+    
+    console.log('[SOS] 添加SOS标记:', nickname, 'at', x, y);
+}
+
+// 移除SOS标记
+function removeSosMarker(dyingPlayerId) {
+    if (sosMarkers[dyingPlayerId]) {
+        const marker = sosMarkers[dyingPlayerId];
+        if (marker.container) {
+            currentScene.tweens.killTweensOf(marker.container);
+            marker.container.destroy();
+        }
+        delete sosMarkers[dyingPlayerId];
+        console.log('[SOS] 移除SOS标记:', dyingPlayerId);
+    }
+}
+
+// 检查附近是否有濒死玩家（用于显示救援按钮）
+function checkNearbyDyingPlayers() {
+    if (!playerId || !players[playerId] || isDying) return;
+    
+    const myPlayer = players[playerId];
+    let closestDying = null;
+    let closestDist = 100; // 100像素内才能救援
+    
+    for (let dpId in sosMarkers) {
+        const marker = sosMarkers[dpId];
+        const dx = myPlayer.x - marker.x;
+        const dy = myPlayer.y - marker.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        
+        if (dist < closestDist) {
+            closestDist = dist;
+            closestDying = dpId;
+        }
+    }
+    
+    if (closestDying !== nearbyDyingPlayer) {
+        nearbyDyingPlayer = closestDying;
+        updateRescueButton();
+    }
+}
+
+// 更新救援按钮显示
+function updateRescueButton() {
+    if (!currentScene) return;
+    
+    // 移除旧按钮
+    if (rescueBtn) {
+        rescueBtn.destroy();
+        rescueBtn = null;
+    }
+    
+    // 如果附近有濒死玩家，显示救援按钮
+    if (nearbyDyingPlayer && sosMarkers[nearbyDyingPlayer]) {
+        const marker = sosMarkers[nearbyDyingPlayer];
+        
+        rescueBtn = currentScene.add.text(
+            currentScene.scale.width / 2,
+            currentScene.scale.height - 150,
+            `🏥 救援 ${marker.nickname} (支付200金币)`,
+            {
+                fontSize: '20px',
+                fill: '#ffffff',
+                backgroundColor: '#00aa00',
+                padding: { x: 20, y: 10 }
+            }
+        ).setOrigin(0.5).setScrollFactor(0).setDepth(1500).setInteractive();
+        
+        rescueBtn.on('pointerover', () => rescueBtn.setStyle({ fill: '#ffff00' }));
+        rescueBtn.on('pointerout', () => rescueBtn.setStyle({ fill: '#ffffff' }));
+        rescueBtn.on('pointerdown', () => {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({
+                    type: 'rescue_player',
+                    dyingPlayerId: nearbyDyingPlayer
+                }));
+            }
+        });
+    }
+}
+
+// 在游戏循环中调用检查濒死玩家
+// 需要在update函数中添加 checkNearbyDyingPlayers() 调用
+
+/* =========================
+   交易系统
+========================= */
+
+// 检查附近是否有可交易的玩家
+function checkNearbyPlayersForTrade() {
+    if (!playerId || !players[playerId] || isDying || tradeState === 'trading') return;
+    
+    const myPlayer = players[playerId];
+    const TRADE_RANGE = 100; // 交易范围100像素
+    
+    let closestPlayer = null;
+    let closestDist = TRADE_RANGE;
+    
+    for (let pid in players) {
+        if (pid === playerId) continue;
+        const other = players[pid];
+        if (!other || other.isDying) continue;
+        
+        const dx = other.x - myPlayer.x;
+        const dy = other.y - myPlayer.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        
+        if (dist < closestDist) {
+            closestDist = dist;
+            closestPlayer = pid;
+        }
+    }
+    
+    if (closestPlayer !== nearbyPlayerForTrade) {
+        nearbyPlayerForTrade = closestPlayer;
+        updateTradeButton();
+    }
+}
+
+// 更新交易按钮显示
+function updateTradeButton() {
+    // 移除旧按钮
+    if (tradeBtn) {
+        tradeBtn.destroy();
+        tradeBtn = null;
+    }
+    
+    // 如果正在交易中，不显示按钮
+    if (tradeState === 'trading' || tradeState === 'pending') return;
+    
+    // 如果附近有玩家，显示交易按钮
+    if (nearbyPlayerForTrade && players[nearbyPlayerForTrade] && currentScene) {
+        const other = players[nearbyPlayerForTrade];
+        const nickname = other.nickname || '玩家';
+        
+        tradeBtn = currentScene.add.text(
+            other.x,
+            other.y - 70,
+            `🤝 交易`,
+            {
+                fontSize: '14px',
+                fill: '#ffffff',
+                backgroundColor: '#4169E1',
+                padding: { x: 8, y: 4 }
+            }
+        )
+            .setOrigin(0.5)
+            .setDepth(2000)
+            .setInteractive({ useHandCursor: true });
+        
+        tradeBtn.on('pointerdown', () => {
+            requestTrade(nearbyPlayerForTrade);
+        });
+    }
+}
+
+// 发起交易请求
+function requestTrade(targetPlayerId) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (tradeState) return; // 已经在交易中
+    
+    socket.send(JSON.stringify({
+        type: 'trade_request',
+        targetPlayerId: targetPlayerId
+    }));
+    
+    tradeState = 'pending';
+    tradeTargetId = targetPlayerId;
+    tradeTargetNickname = players[targetPlayerId]?.nickname || '玩家';
+    
+    showFloatingText(players[playerId].x, players[playerId].y - 40, 
+        `向 ${tradeTargetNickname} 发起交易请求...`, 0x4169E1);
+    
+    // 隐藏交易按钮
+    if (tradeBtn) {
+        tradeBtn.destroy();
+        tradeBtn = null;
+    }
+}
+
+// 显示交易请求弹窗
+function showTradeRequestPopup(fromPlayerId, fromNickname) {
+    if (tradeRequestPanel) {
+        // 销毁旧的按钮
+        if (tradeRequestPanel.acceptBtn) tradeRequestPanel.acceptBtn.destroy();
+        if (tradeRequestPanel.rejectBtn) tradeRequestPanel.rejectBtn.destroy();
+        tradeRequestPanel.destroy();
+    }
+    
+    const width = currentScene.scale.width;
+    const height = currentScene.scale.height;
+    const panelX = width / 2;
+    const panelY = height / 2;
+    
+    tradeRequestPanel = currentScene.add.container(panelX, panelY)
+        .setScrollFactor(0)
+        .setDepth(4000);
+    
+    // 背景
+    const bg = currentScene.add.rectangle(0, 0, 300, 150, 0x000000, 0.9)
+        .setStrokeStyle(2, 0x4169E1);
+    
+    // 标题
+    const title = currentScene.add.text(0, -50, '🤝 交易请求', {
+        fontSize: '18px',
+        fill: '#FFD700'
+    }).setOrigin(0.5);
+    
+    // 内容
+    const content = currentScene.add.text(0, -10, `${fromNickname} 想要与你交易`, {
+        fontSize: '16px',
+        fill: '#ffffff'
+    }).setOrigin(0.5);
+    
+    tradeRequestPanel.add([bg, title, content]);
+    
+    // 接受按钮（独立元素，不在容器内）
+    const acceptBtn = currentScene.add.text(panelX - 60, panelY + 40, '✓ 接受', {
+        fontSize: '16px',
+        fill: '#ffffff',
+        backgroundColor: '#228B22',
+        padding: { x: 12, y: 6 }
+    })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(4001)
+        .setInteractive({ useHandCursor: true });
+    
+    acceptBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({
+            type: 'trade_response',
+            fromPlayerId: fromPlayerId,
+            accepted: true
+        }));
+        acceptBtn.destroy();
+        rejectBtn.destroy();
+        tradeRequestPanel.destroy();
+        tradeRequestPanel = null;
+    });
+    
+    // 拒绝按钮（独立元素，不在容器内）
+    const rejectBtn = currentScene.add.text(panelX + 60, panelY + 40, '✗ 拒绝', {
+        fontSize: '16px',
+        fill: '#ffffff',
+        backgroundColor: '#DC143C',
+        padding: { x: 12, y: 6 }
+    })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(4001)
+        .setInteractive({ useHandCursor: true });
+    
+    rejectBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({
+            type: 'trade_response',
+            fromPlayerId: fromPlayerId,
+            accepted: false
+        }));
+        acceptBtn.destroy();
+        rejectBtn.destroy();
+        tradeRequestPanel.destroy();
+        tradeRequestPanel = null;
+    });
+    
+    // 保存按钮引用
+    tradeRequestPanel.acceptBtn = acceptBtn;
+    tradeRequestPanel.rejectBtn = rejectBtn;
+    
+    // 15秒后自动关闭
+    currentScene.time.delayedCall(15000, () => {
+        if (tradeRequestPanel) {
+            socket.send(JSON.stringify({
+                type: 'trade_response',
+                fromPlayerId: fromPlayerId,
+                accepted: false
+            }));
+            if (tradeRequestPanel.acceptBtn) tradeRequestPanel.acceptBtn.destroy();
+            if (tradeRequestPanel.rejectBtn) tradeRequestPanel.rejectBtn.destroy();
+            tradeRequestPanel.destroy();
+            tradeRequestPanel = null;
+        }
+    });
+}
+
+// 创建交易面板
+function createTradePanel() {
+    if (tradePanel) {
+        tradePanel.destroy();
+    }
+    
+    const width = currentScene.scale.width;
+    const height = currentScene.scale.height;
+    const panelWidth = Math.min(500, width - 40);
+    const panelHeight = Math.min(450, height - 100);
+    
+    tradePanel = currentScene.add.container(width / 2, height / 2)
+        .setScrollFactor(0)
+        .setDepth(4000);
+    
+    // 背景
+    const bg = currentScene.add.rectangle(0, 0, panelWidth, panelHeight, 0x000000, 0.95)
+        .setStrokeStyle(3, 0x4169E1)
+        .setInteractive();
+    
+    // 标题
+    const title = currentScene.add.text(0, -panelHeight/2 + 25, `🤝 交易 - ${tradeTargetNickname}`, {
+        fontSize: '20px',
+        fill: '#FFD700'
+    }).setOrigin(0.5);
+    
+    // 分隔线
+    const divider = currentScene.add.line(0, 0, 0, -panelHeight/2 + 50, 0, panelHeight/2 - 80, 0x4169E1, 0.5);
+    
+    // 左侧：我方提供
+    const leftX = -panelWidth/4;
+    const myTitle = currentScene.add.text(leftX, -panelHeight/2 + 55, '我方提供', {
+        fontSize: '16px',
+        fill: '#00ff00'
+    }).setOrigin(0.5);
+    
+    // 右侧：对方提供
+    const rightX = panelWidth/4;
+    const theirTitle = currentScene.add.text(rightX, -panelHeight/2 + 55, '对方提供', {
+        fontSize: '16px',
+        fill: '#ff6666'
+    }).setOrigin(0.5);
+    
+    tradePanel.add([bg, title, divider, myTitle, theirTitle]);
+    
+    // 创建输入控件
+    createTradeInputs(leftX, rightX, panelWidth, panelHeight);
+    
+    // 确认状态显示
+    tradePanel.myStatusText = currentScene.add.text(leftX, panelHeight/2 - 100, '未确认', {
+        fontSize: '14px',
+        fill: '#888888'
+    }).setOrigin(0.5);
+    
+    tradePanel.theirStatusText = currentScene.add.text(rightX, panelHeight/2 - 100, '未确认', {
+        fontSize: '14px',
+        fill: '#888888'
+    }).setOrigin(0.5);
+    
+    tradePanel.add([tradePanel.myStatusText, tradePanel.theirStatusText]);
+    
+    // 保存面板位置信息供按钮使用
+    const panelX = width / 2;
+    const panelY = height / 2;
+    
+    // 确认按钮（独立元素）
+    const confirmBtn = currentScene.add.text(panelX - 70, panelY + panelHeight/2 - 50, '✓ 确认', {
+        fontSize: '16px',
+        fill: '#ffffff',
+        backgroundColor: '#228B22',
+        padding: { x: 15, y: 8 }
+    })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(4001)
+        .setInteractive({ useHandCursor: true });
+    
+    confirmBtn.on('pointerdown', () => {
+        confirmTrade();
+    });
+    
+    // 取消按钮（独立元素）
+    const cancelBtn = currentScene.add.text(panelX + 70, panelY + panelHeight/2 - 50, '✗ 取消', {
+        fontSize: '16px',
+        fill: '#ffffff',
+        backgroundColor: '#DC143C',
+        padding: { x: 15, y: 8 }
+    })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(4001)
+        .setInteractive({ useHandCursor: true });
+    
+    cancelBtn.on('pointerdown', () => {
+        cancelTrade();
+    });
+    
+    tradePanel.confirmBtn = confirmBtn;
+    tradePanel.cancelBtn = cancelBtn;
+    tradePanel.externalButtons = [confirmBtn, cancelBtn]; // 保存外部按钮引用
+}
+
+// 创建交易输入控件
+function createTradeInputs(leftX, rightX, panelWidth, panelHeight) {
+    const width = currentScene.scale.width;
+    const height = currentScene.scale.height;
+    const panelX = width / 2;
+    const panelY = height / 2;
+    
+    const startY = -panelHeight/2 + 90;
+    const rowHeight = 35;
+    
+    const items = [
+        { key: 'gold', label: '💰 金币', max: playerInventory.gold },
+        { key: 'meat', label: '🥩 肉', max: playerInventory.meat },
+        { key: 'healthPotion', label: '❤️ HP药', max: playerInventory.potions?.health || 0 },
+        { key: 'manaPotion', label: '💙 MP药', max: playerInventory.potions?.mana || 0 }
+    ];
+    
+    tradePanel.inputs = {};
+    tradePanel.theirTexts = {};
+    tradePanel.inputButtons = []; // 保存输入按钮引用
+    
+    items.forEach((item, i) => {
+        const y = startY + i * rowHeight;
+        
+        // 我方标签
+        const myLabel = currentScene.add.text(leftX - 80, y, item.label, {
+            fontSize: '14px',
+            fill: '#ffffff'
+        }).setOrigin(0, 0.5);
+        
+        // 我方数量显示
+        const valueText = currentScene.add.text(leftX + 50, y, '0', {
+            fontSize: '14px',
+            fill: '#FFD700'
+        }).setOrigin(0.5);
+        
+        // 最大值显示
+        const maxText = currentScene.add.text(leftX + 120, y, `/${item.max}`, {
+            fontSize: '12px',
+            fill: '#888888'
+        }).setOrigin(0, 0.5);
+        
+        // 对方标签和数量
+        const theirLabel = currentScene.add.text(rightX - 80, y, item.label, {
+            fontSize: '14px',
+            fill: '#ffffff'
+        }).setOrigin(0, 0.5);
+        
+        const theirValue = currentScene.add.text(rightX + 50, y, '0', {
+            fontSize: '14px',
+            fill: '#FFD700'
+        }).setOrigin(0.5);
+        
+        tradePanel.add([myLabel, valueText, maxText, theirLabel, theirValue]);
+        
+        // 减号按钮（独立元素）
+        const minusBtn = currentScene.add.text(panelX + leftX + 10, panelY + y, '-', {
+            fontSize: '18px',
+            fill: '#ffffff',
+            backgroundColor: '#555555',
+            padding: { x: 8, y: 2 }
+        })
+            .setOrigin(0.5)
+            .setScrollFactor(0)
+            .setDepth(4001)
+            .setInteractive({ useHandCursor: true });
+        
+        // 加号按钮（独立元素）
+        const plusBtn = currentScene.add.text(panelX + leftX + 90, panelY + y, '+', {
+            fontSize: '18px',
+            fill: '#ffffff',
+            backgroundColor: '#555555',
+            padding: { x: 8, y: 2 }
+        })
+            .setOrigin(0.5)
+            .setScrollFactor(0)
+            .setDepth(4001)
+            .setInteractive({ useHandCursor: true });
+        
+        // 按钮事件
+        minusBtn.on('pointerdown', () => {
+            if (myTradeOffer[item.key] > 0) {
+                myTradeOffer[item.key]--;
+                valueText.setText(myTradeOffer[item.key].toString());
+                sendTradeUpdate();
+                resetConfirmStatus();
+            }
+        });
+        
+        plusBtn.on('pointerdown', () => {
+            if (myTradeOffer[item.key] < item.max) {
+                myTradeOffer[item.key]++;
+                valueText.setText(myTradeOffer[item.key].toString());
+                sendTradeUpdate();
+                resetConfirmStatus();
+            }
+        });
+        
+        tradePanel.inputButtons.push(minusBtn, plusBtn);
+        tradePanel.inputs[item.key] = { valueText, maxText, max: item.max };
+        tradePanel.theirTexts[item.key] = theirValue;
+    });
+    
+    // 魂骨选择
+    const boneY = startY + items.length * rowHeight + 10;
+    
+    const myBoneLabel = currentScene.add.text(leftX - 80, boneY, '💀 魂骨', {
+        fontSize: '14px',
+        fill: '#ffffff'
+    }).setOrigin(0, 0.5);
+    
+    const theirBoneLabel = currentScene.add.text(rightX - 80, boneY, '💀 魂骨', {
+        fontSize: '14px',
+        fill: '#ffffff'
+    }).setOrigin(0, 0.5);
+    
+    const theirBoneText = currentScene.add.text(rightX + 50, boneY, '无', {
+        fontSize: '14px',
+        fill: '#888888'
+    }).setOrigin(0.5);
+    
+    tradePanel.add([myBoneLabel, theirBoneLabel, theirBoneText]);
+    
+    // 魂骨选择按钮（独立元素）
+    const myBoneBtn = currentScene.add.text(panelX + leftX + 50, panelY + boneY, '选择...', {
+        fontSize: '14px',
+        fill: '#ffffff',
+        backgroundColor: '#555555',
+        padding: { x: 10, y: 4 }
+    })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(4001)
+        .setInteractive({ useHandCursor: true });
+    
+    myBoneBtn.on('pointerdown', () => {
+        showBoneSelectionPanel();
+    });
+    
+    tradePanel.inputButtons.push(myBoneBtn);
+    tradePanel.myBoneBtn = myBoneBtn;
+    tradePanel.theirBoneText = theirBoneText;
+}
+
+// 显示魂骨选择面板
+function showBoneSelectionPanel() {
+    if (!playerInventory.soulBones || playerInventory.soulBones.length === 0) {
+        showFloatingText(players[playerId].x, players[playerId].y - 40, 
+            '没有可交易的魂骨', 0xff6666);
+        return;
+    }
+    
+    // 创建魂骨选择弹窗
+    const bonePanel = currentScene.add.container(0, 0).setDepth(4100);
+    
+    const bg = currentScene.add.rectangle(0, 50, 200, 150, 0x222222, 0.95)
+        .setStrokeStyle(2, 0xff8800)
+        .setInteractive();
+    
+    bonePanel.add(bg);
+    
+    // 清除选择按钮
+    const clearBtn = currentScene.add.text(0, -20, '清除选择', {
+        fontSize: '12px',
+        fill: '#ffffff',
+        backgroundColor: '#666666',
+        padding: { x: 8, y: 4 }
+    })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true });
+    
+    clearBtn.on('pointerdown', () => {
+        myTradeOffer.soulBones = [];
+        tradePanel.myBoneBtn.setText('选择...');
+        sendTradeUpdate();
+        resetConfirmStatus();
+        bonePanel.destroy();
+    });
+    
+    bonePanel.add(clearBtn);
+    
+    // 魂骨列表
+    playerInventory.soulBones.forEach((bone, i) => {
+        if (i >= 4) return; // 最多显示4个
+        
+        const boneName = bone.boneName || bone.part;
+        const isSelected = myTradeOffer.soulBones.some(b => b.index === i);
+        
+        const boneBtn = currentScene.add.text(0, 10 + i * 30, `${isSelected ? '✓ ' : ''}${boneName} Lv${bone.level || 10}`, {
+            fontSize: '12px',
+            fill: isSelected ? '#00ff00' : '#ffffff',
+            backgroundColor: '#444444',
+            padding: { x: 8, y: 4 }
+        })
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true });
+        
+        boneBtn.on('pointerdown', () => {
+            if (isSelected) {
+                myTradeOffer.soulBones = myTradeOffer.soulBones.filter(b => b.index !== i);
+            } else {
+                myTradeOffer.soulBones.push({ index: i, bone: bone });
+            }
+            
+            // 更新显示
+            if (myTradeOffer.soulBones.length > 0) {
+                tradePanel.myBoneBtn.setText(`已选${myTradeOffer.soulBones.length}个`);
+            } else {
+                tradePanel.myBoneBtn.setText('选择...');
+            }
+            
+            sendTradeUpdate();
+            resetConfirmStatus();
+            bonePanel.destroy();
+        });
+        
+        bonePanel.add(boneBtn);
+    });
+    
+    tradePanel.add(bonePanel);
+    
+    // 点击其他地方关闭
+    currentScene.time.delayedCall(100, () => {
+        const closeHandler = () => {
+            bonePanel.destroy();
+            currentScene.input.off('pointerdown', closeHandler);
+        };
+        currentScene.input.on('pointerdown', closeHandler);
+    });
+}
+
+// 发送交易更新
+function sendTradeUpdate() {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    
+    socket.send(JSON.stringify({
+        type: 'trade_update',
+        offer: myTradeOffer
+    }));
+}
+
+// 重置确认状态
+function resetConfirmStatus() {
+    myTradeConfirmed = false;
+    theirTradeConfirmed = false;
+    
+    if (tradePanel) {
+        tradePanel.myStatusText.setText('未确认').setStyle({ fill: '#888888' });
+        tradePanel.theirStatusText.setText('未确认').setStyle({ fill: '#888888' });
+        tradePanel.confirmBtn.setStyle({ backgroundColor: '#228B22' });
+    }
+}
+
+// 确认交易
+function confirmTrade() {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    
+    myTradeConfirmed = true;
+    
+    socket.send(JSON.stringify({
+        type: 'trade_confirm'
+    }));
+    
+    if (tradePanel) {
+        tradePanel.myStatusText.setText('已确认').setStyle({ fill: '#00ff00' });
+        tradePanel.confirmBtn.setStyle({ backgroundColor: '#555555' });
+    }
+}
+
+// 取消交易
+function cancelTrade() {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+            type: 'trade_cancel'
+        }));
+    }
+    
+    closeTrade();
+}
+
+// 关闭交易
+function closeTrade() {
+    tradeState = null;
+    tradeTargetId = null;
+    tradeTargetNickname = null;
+    myTradeOffer = { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] };
+    theirTradeOffer = { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] };
+    myTradeConfirmed = false;
+    theirTradeConfirmed = false;
+    
+    if (tradePanel) {
+        // 销毁独立按钮
+        if (tradePanel.externalButtons) {
+            tradePanel.externalButtons.forEach(btn => btn && btn.destroy());
+        }
+        if (tradePanel.inputButtons) {
+            tradePanel.inputButtons.forEach(btn => btn && btn.destroy());
+        }
+        tradePanel.destroy();
+        tradePanel = null;
+    }
+    
+    if (tradeRequestPanel) {
+        if (tradeRequestPanel.acceptBtn) tradeRequestPanel.acceptBtn.destroy();
+        if (tradeRequestPanel.rejectBtn) tradeRequestPanel.rejectBtn.destroy();
+        tradeRequestPanel.destroy();
+        tradeRequestPanel = null;
+    }
+}
+
+// 更新对方的交易内容显示
+function updateTheirTradeOffer(offer) {
+    theirTradeOffer = offer;
+    
+    if (tradePanel && tradePanel.theirTexts) {
+        tradePanel.theirTexts.gold.setText(offer.gold.toString());
+        tradePanel.theirTexts.meat.setText(offer.meat.toString());
+        tradePanel.theirTexts.healthPotion.setText(offer.healthPotion.toString());
+        tradePanel.theirTexts.manaPotion.setText(offer.manaPotion.toString());
+        
+        // 魂骨显示
+        if (offer.soulBones && offer.soulBones.length > 0) {
+            tradePanel.theirBoneText.setText(`${offer.soulBones.length}个魂骨`).setStyle({ fill: '#ff8800' });
+        } else {
+            tradePanel.theirBoneText.setText('无').setStyle({ fill: '#888888' });
+        }
+    }
+}
+
+// 更新确认状态
+function updateTradeConfirmStatus(myConfirmed, theirConfirmed) {
+    myTradeConfirmed = myConfirmed;
+    theirTradeConfirmed = theirConfirmed;
+    
+    if (tradePanel) {
+        tradePanel.myStatusText.setText(myConfirmed ? '已确认' : '未确认')
+            .setStyle({ fill: myConfirmed ? '#00ff00' : '#888888' });
+        tradePanel.theirStatusText.setText(theirConfirmed ? '已确认' : '未确认')
+            .setStyle({ fill: theirConfirmed ? '#00ff00' : '#888888' });
+    }
+}
+
+/* =========================
+   竞技场系统UI
+========================= */
+
+// 检查是否靠近竞技场入口
+function checkArenaEntrance() {
+    if (!players[playerId] || inArena) return;
+    
+    const px = players[playerId].x;
+    const py = players[playerId].y;
+    
+    // 竞技场入口区域 (500, -700, 200x200)
+    const arenaX = 500, arenaY = -700;
+    const arenaW = 200, arenaH = 200;
+    
+    // 检查是否在入口附近
+    const nearEntrance = px >= arenaX - 50 && px <= arenaX + arenaW + 50 &&
+                         py >= arenaY - 50 && py <= arenaY + arenaH + 50;
+    
+    if (nearEntrance) {
+        // 显示进入按钮
+        if (!arenaEnterBtn && currentScene) {
+            arenaEnterBtn = currentScene.add.text(
+                currentScene.cameras.main.width / 2, 
+                currentScene.cameras.main.height - 230,
+                '进入斗魂场', 
+                { fontSize: '18px', fill: '#fff', backgroundColor: '#4a0080', padding: { x: 15, y: 8 } }
+            ).setScrollFactor(0).setDepth(1000).setOrigin(0.5).setInteractive({ useHandCursor: true });
+            
+            arenaEnterBtn.on('pointerdown', () => {
+                socket.send(JSON.stringify({ type: 'arena_create' }));
+            });
+        }
+        
+        // 显示查看战绩按钮
+        if (!arenaRecordsBtn && currentScene) {
+            arenaRecordsBtn = currentScene.add.text(
+                currentScene.cameras.main.width / 2, 
+                currentScene.cameras.main.height - 190,
+                '查看战绩', 
+                { fontSize: '16px', fill: '#fff', backgroundColor: '#333', padding: { x: 12, y: 6 } }
+            ).setScrollFactor(0).setDepth(1000).setOrigin(0.5).setInteractive({ useHandCursor: true });
+            
+            arenaRecordsBtn.on('pointerdown', () => {
+                socket.send(JSON.stringify({ type: 'arena_get_records' }));
+            });
+        }
+    } else {
+        // 隐藏按钮
+        if (arenaEnterBtn) {
+            arenaEnterBtn.destroy();
+            arenaEnterBtn = null;
+        }
+        if (arenaRecordsBtn) {
+            arenaRecordsBtn.destroy();
+            arenaRecordsBtn = null;
+        }
+    }
+}
+
+// 显示战绩面板
+function showArenaRecordsPanel(records) {
+    if (!currentScene) return;
+    
+    // 关闭已有面板
+    if (arenaRecordsPanel) {
+        arenaRecordsPanel.destroy();
+        arenaRecordsPanel = null;
+    }
+    
+    const cam = currentScene.cameras.main;
+    const panelW = 400, panelH = 350;
+    const panelX = cam.width / 2 - panelW / 2;
+    const panelY = cam.height / 2 - panelH / 2;
+    
+    arenaRecordsPanel = currentScene.add.container(panelX, panelY).setScrollFactor(0).setDepth(2000);
+    
+    // 背景
+    const bg = currentScene.add.rectangle(0, 0, panelW, panelH, 0x1a1a2e, 0.95).setOrigin(0);
+    const border = currentScene.add.rectangle(0, 0, panelW, panelH, 0x4a0080, 1).setOrigin(0).setStrokeStyle(3, 0x4a0080);
+    border.setFillStyle();
+    
+    // 标题
+    const title = currentScene.add.text(panelW / 2, 20, '⚔️ 斗魂场战绩 ⚔️', 
+        { fontSize: '20px', fill: '#ffd700', fontStyle: 'bold' }).setOrigin(0.5, 0);
+    
+    // 关闭按钮
+    const closeBtn = currentScene.add.text(panelW - 30, 10, '✕', 
+        { fontSize: '24px', fill: '#ff6666' }).setOrigin(0.5, 0).setInteractive({ useHandCursor: true });
+    closeBtn.on('pointerdown', () => {
+        arenaRecordsPanel.destroy();
+        arenaRecordsPanel = null;
+    });
+    
+    arenaRecordsPanel.add([bg, border, title, closeBtn]);
+    
+    // 战绩列表
+    let y = 60;
+    if (records.length === 0) {
+        const noRecord = currentScene.add.text(panelW / 2, y + 50, '暂无战绩记录', 
+            { fontSize: '16px', fill: '#888' }).setOrigin(0.5, 0);
+        arenaRecordsPanel.add(noRecord);
+    } else {
+        for (let i = 0; i < Math.min(records.length, 10); i++) {
+            const r = records[i];
+            const date = new Date(r.timestamp);
+            const dateStr = `${date.getMonth()+1}-${date.getDate()} ${date.getHours()}:${String(date.getMinutes()).padStart(2,'0')}`;
+            
+            const recordText = currentScene.add.text(20, y, 
+                `Lv${r.winnerLevel} ${r.winner} 击败 Lv${r.loserLevel} ${r.loser}  ${dateStr}`, 
+                { fontSize: '14px', fill: '#ddd' });
+            arenaRecordsPanel.add(recordText);
+            y += 26;
+        }
+    }
+}
+
+// 显示竞技场大厅
+function showArenaLobby(onlinePlayers, redTeam, blueTeam, isHost) {
+    if (!currentScene) return;
+    
+    closeArenaUI();
+    
+    const cam = currentScene.cameras.main;
+    const panelW = 600, panelH = 450;
+    const panelX = cam.width / 2 - panelW / 2;
+    const panelY = cam.height / 2 - panelH / 2;
+    
+    arenaPanel = currentScene.add.container(panelX, panelY).setScrollFactor(0).setDepth(2000);
+    arenaPanel.externalButtons = [];
+    
+    // 背景
+    const bg = currentScene.add.rectangle(0, 0, panelW, panelH, 0x1a1a2e, 0.95).setOrigin(0);
+    const border = currentScene.add.rectangle(0, 0, panelW, panelH, 0x4a0080, 1).setOrigin(0).setStrokeStyle(3, 0x4a0080);
+    border.setFillStyle();
+    
+    // 标题
+    const title = currentScene.add.text(panelW / 2, 15, '⚔️ 武魂斗魂场 ⚔️', 
+        { fontSize: '22px', fill: '#ffd700', fontStyle: 'bold' }).setOrigin(0.5, 0);
+    
+    arenaPanel.add([bg, border, title]);
+    
+    // 红队区域
+    const redBg = currentScene.add.rectangle(20, 50, 180, 200, 0x8b0000, 0.3).setOrigin(0);
+    const redTitle = currentScene.add.text(110, 55, '🔴 红队', { fontSize: '18px', fill: '#ff6666', fontStyle: 'bold' }).setOrigin(0.5, 0);
+    arenaPanel.add([redBg, redTitle]);
+    
+    // 红队成员
+    arenaPanel.redTeamTexts = [];
+    for (let i = 0; i < 5; i++) {
+        const member = redTeam[i];
+        const text = currentScene.add.text(30, 85 + i * 30, 
+            member ? `Lv${member.level} ${member.nickname}` : '空位', 
+            { fontSize: '14px', fill: member ? '#fff' : '#666' });
+        arenaPanel.add(text);
+        arenaPanel.redTeamTexts.push(text);
+    }
+    
+    // 蓝队区域
+    const blueBg = currentScene.add.rectangle(220, 50, 180, 200, 0x00008b, 0.3).setOrigin(0);
+    const blueTitle = currentScene.add.text(310, 55, '🔵 蓝队', { fontSize: '18px', fill: '#6666ff', fontStyle: 'bold' }).setOrigin(0.5, 0);
+    arenaPanel.add([blueBg, blueTitle]);
+    
+    // 蓝队成员
+    arenaPanel.blueTeamTexts = [];
+    for (let i = 0; i < 5; i++) {
+        const member = blueTeam[i];
+        const text = currentScene.add.text(230, 85 + i * 30, 
+            member ? `Lv${member.level} ${member.nickname}` : '空位', 
+            { fontSize: '14px', fill: member ? '#fff' : '#666' });
+        arenaPanel.add(text);
+        arenaPanel.blueTeamTexts.push(text);
+    }
+    
+    // 切换队伍按钮
+    const switchRedBtn = currentScene.add.text(panelX + 110, panelY + 260, '加入红队', 
+        { fontSize: '14px', fill: '#fff', backgroundColor: '#8b0000', padding: { x: 10, y: 5 } }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(2001).setInteractive({ useHandCursor: true });
+    switchRedBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({ type: 'arena_switch_team', team: 'red' }));
+    });
+    arenaPanel.externalButtons.push(switchRedBtn);
+    
+    const switchBlueBtn = currentScene.add.text(panelX + 310, panelY + 260, '加入蓝队', 
+        { fontSize: '14px', fill: '#fff', backgroundColor: '#00008b', padding: { x: 10, y: 5 } }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(2001).setInteractive({ useHandCursor: true });
+    switchBlueBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({ type: 'arena_switch_team', team: 'blue' }));
+    });
+    arenaPanel.externalButtons.push(switchBlueBtn);
+    
+    // 在线玩家列表（仅房主可见）
+    if (isHost) {
+        const onlineTitle = currentScene.add.text(420, 55, '在线玩家', { fontSize: '16px', fill: '#aaa' }).setOrigin(0, 0);
+        arenaPanel.add(onlineTitle);
+        
+        let oy = 80;
+        for (let i = 0; i < Math.min(onlinePlayers.length, 8); i++) {
+            const p = onlinePlayers[i];
+            const pText = currentScene.add.text(420, oy, `Lv${p.level} ${p.nickname}`, 
+                { fontSize: '13px', fill: '#ccc' });
+            arenaPanel.add(pText);
+            
+            // 邀请按钮
+            const inviteBtn = currentScene.add.text(panelX + 560, panelY + oy, '邀请', 
+                { fontSize: '12px', fill: '#fff', backgroundColor: '#4a0080', padding: { x: 6, y: 3 } }
+            ).setScrollFactor(0).setDepth(2001).setInteractive({ useHandCursor: true });
+            inviteBtn.targetId = p.id;
+            inviteBtn.on('pointerdown', () => {
+                socket.send(JSON.stringify({ type: 'arena_invite', targetPlayerId: inviteBtn.targetId }));
+            });
+            arenaPanel.externalButtons.push(inviteBtn);
+            
+            oy += 25;
+        }
+        
+        // 开始按钮
+        const startBtn = currentScene.add.text(panelX + panelW / 2, panelY + 380, '开始战斗', 
+            { fontSize: '20px', fill: '#fff', backgroundColor: '#228b22', padding: { x: 20, y: 10 } }
+        ).setOrigin(0.5).setScrollFactor(0).setDepth(2001).setInteractive({ useHandCursor: true });
+        startBtn.on('pointerdown', () => {
+            socket.send(JSON.stringify({ type: 'arena_start' }));
+        });
+        arenaPanel.externalButtons.push(startBtn);
+        arenaPanel.startBtn = startBtn;
+    }
+    
+    // 离开按钮
+    const leaveBtn = currentScene.add.text(panelX + panelW / 2, panelY + 420, '离开', 
+        { fontSize: '16px', fill: '#fff', backgroundColor: '#666', padding: { x: 15, y: 8 } }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(2001).setInteractive({ useHandCursor: true });
+    leaveBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({ type: 'arena_leave' }));
+    });
+    arenaPanel.externalButtons.push(leaveBtn);
+}
+
+// 更新竞技场大厅队伍显示
+function updateArenaLobbyTeams(redTeam, blueTeam) {
+    if (!arenaPanel) return;
+    
+    // 更新红队
+    if (arenaPanel.redTeamTexts) {
+        for (let i = 0; i < 5; i++) {
+            const member = redTeam[i];
+            arenaPanel.redTeamTexts[i].setText(member ? `Lv${member.level} ${member.nickname}` : '空位');
+            arenaPanel.redTeamTexts[i].setStyle({ fill: member ? '#fff' : '#666' });
+        }
+    }
+    
+    // 更新蓝队
+    if (arenaPanel.blueTeamTexts) {
+        for (let i = 0; i < 5; i++) {
+            const member = blueTeam[i];
+            arenaPanel.blueTeamTexts[i].setText(member ? `Lv${member.level} ${member.nickname}` : '空位');
+            arenaPanel.blueTeamTexts[i].setStyle({ fill: member ? '#fff' : '#666' });
+        }
+    }
+}
+
+// 更新房主UI
+function updateArenaHostUI() {
+    // 如果成为房主，显示开始按钮
+    if (arenaIsHost && arenaPanel && !arenaPanel.startBtn) {
+        const cam = currentScene.cameras.main;
+        const panelW = 600;
+        const panelX = cam.width / 2 - panelW / 2;
+        const panelY = cam.height / 2 - 225;
+        
+        const startBtn = currentScene.add.text(panelX + panelW / 2, panelY + 380, '开始战斗', 
+            { fontSize: '20px', fill: '#fff', backgroundColor: '#228b22', padding: { x: 20, y: 10 } }
+        ).setOrigin(0.5).setScrollFactor(0).setDepth(2001).setInteractive({ useHandCursor: true });
+        startBtn.on('pointerdown', () => {
+            socket.send(JSON.stringify({ type: 'arena_start' }));
+        });
+        arenaPanel.externalButtons.push(startBtn);
+        arenaPanel.startBtn = startBtn;
+    }
+}
+
+// 显示竞技场邀请弹窗
+function showArenaInvitePopup(roomId, hostName, hostLevel) {
+    if (!currentScene) return;
+    
+    if (arenaInvitePanel) {
+        arenaInvitePanel.destroy();
+        arenaInvitePanel = null;
+    }
+    
+    const cam = currentScene.cameras.main;
+    const panelW = 280, panelH = 120;
+    const panelX = cam.width / 2 - panelW / 2;
+    const panelY = cam.height / 2 - panelH / 2;
+    
+    arenaInvitePanel = currentScene.add.container(panelX, panelY).setScrollFactor(0).setDepth(2500);
+    
+    const bg = currentScene.add.rectangle(0, 0, panelW, panelH, 0x1a1a2e, 0.95).setOrigin(0);
+    const border = currentScene.add.rectangle(0, 0, panelW, panelH, 0x4a0080, 1).setOrigin(0).setStrokeStyle(2, 0x4a0080);
+    border.setFillStyle();
+    
+    const title = currentScene.add.text(panelW / 2, 15, '⚔️ 斗魂场邀请', 
+        { fontSize: '16px', fill: '#ffd700' }).setOrigin(0.5, 0);
+    const info = currentScene.add.text(panelW / 2, 45, `Lv${hostLevel} ${hostName} 邀请你`, 
+        { fontSize: '14px', fill: '#fff' }).setOrigin(0.5, 0);
+    
+    arenaInvitePanel.add([bg, border, title, info]);
+    
+    // 接受按钮
+    const acceptBtn = currentScene.add.text(panelX + 70, panelY + 85, '接受', 
+        { fontSize: '14px', fill: '#fff', backgroundColor: '#228b22', padding: { x: 15, y: 6 } }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(2501).setInteractive({ useHandCursor: true });
+    acceptBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({ type: 'arena_invite_response', roomId: roomId, accepted: true }));
+        arenaInvitePanel.destroy();
+        acceptBtn.destroy();
+        rejectBtn.destroy();
+        arenaInvitePanel = null;
+    });
+    
+    // 拒绝按钮
+    const rejectBtn = currentScene.add.text(panelX + 210, panelY + 85, '拒绝', 
+        { fontSize: '14px', fill: '#fff', backgroundColor: '#8b0000', padding: { x: 15, y: 6 } }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(2501).setInteractive({ useHandCursor: true });
+    rejectBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({ type: 'arena_invite_response', roomId: roomId, accepted: false }));
+        arenaInvitePanel.destroy();
+        acceptBtn.destroy();
+        rejectBtn.destroy();
+        arenaInvitePanel = null;
+    });
+    
+    // 15秒后自动关闭
+    currentScene.time.delayedCall(15000, () => {
+        if (arenaInvitePanel) {
+            arenaInvitePanel.destroy();
+            acceptBtn.destroy();
+            rejectBtn.destroy();
+            arenaInvitePanel = null;
+        }
+    });
+}
+
+// 开始竞技场战斗
+function startArenaFight() {
+    if (!currentScene) return;
+    
+    // 关闭大厅面板
+    if (arenaPanel) {
+        if (arenaPanel.externalButtons) {
+            arenaPanel.externalButtons.forEach(btn => btn && btn.destroy());
+        }
+        arenaPanel.destroy();
+        arenaPanel = null;
+    }
+    
+    // 保存玩家在主世界的位置和缩放
+    if (players[playerId]) {
+        arenaOriginalPos = { x: players[playerId].x, y: players[playerId].y };
+        arenaOriginalScale = players[playerId].scaleX || 1;
+        // 放大玩家2倍
+        players[playerId].setScale(2);
+        if (players[playerId].weaponSprite) {
+            players[playerId].weaponSprite.setScale(2);
+        }
+    }
+    
+    // 隐藏所有主世界怪物
+    hideMainWorldElements();
+    
+    // 移动玩家到竞技场出生点
+    const spawnPos = arenaTeam === 'red' ? arenaMap.redSpawn : arenaMap.blueSpawn;
+    if (players[playerId]) {
+        players[playerId].x = spawnPos.x;
+        players[playerId].y = spawnPos.y;
+    }
+    
+    // 更新自己在arenaPlayers中的位置
+    if (arenaPlayers[playerId]) {
+        arenaPlayers[playerId].x = spawnPos.x;
+        arenaPlayers[playerId].y = spawnPos.y;
+    }
+    
+    // 创建竞技场地图背景
+    createArenaMapBackground();
+    
+    // 创建竞技场内其他玩家的精灵
+    createArenaPlayerSprites();
+    
+    // 创建竞技场UI（HP条等）
+    createArenaUI();
+    
+    // 显示战斗开始提示
+    const cam = currentScene.cameras.main;
+    const fightText = currentScene.add.text(cam.width / 2, cam.height / 2, '⚔️ 战斗开始! ⚔️', 
+        { fontSize: '36px', fill: '#ffd700', fontStyle: 'bold' }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(3000);
+    
+    currentScene.tweens.add({
+        targets: fightText,
+        alpha: 0,
+        scale: 2,
+        duration: 1500,
+        onComplete: () => fightText.destroy()
+    });
+}
+
+// 隐藏主世界元素（进入竞技场时）
+function hideMainWorldElements() {
+    // 隐藏所有怪物
+    for (let mid in monsters) {
+        if (monsters[mid]) {
+            monsters[mid].setVisible(false);
+            if (monsters[mid].levelText) monsters[mid].levelText.setVisible(false);
+            if (monsters[mid].hpBar) monsters[mid].hpBar.setVisible(false);
+            if (monsters[mid].hpBg) monsters[mid].hpBg.setVisible(false);
+        }
+    }
+    
+    // 隐藏其他玩家（非竞技场内的）
+    for (let pid in players) {
+        if (pid === playerId) continue;
+        // 如果这个玩家不在竞技场中，隐藏
+        if (!arenaPlayers[pid]) {
+            if (players[pid]) {
+                players[pid].setVisible(false);
+                if (players[pid].nicknameText) players[pid].nicknameText.setVisible(false);
+                if (players[pid].weaponSprite) players[pid].weaponSprite.setVisible(false);
+            }
+        }
+    }
+    
+    // 隐藏掉落物
+    for (let itemId in dropItems) {
+        if (dropItems[itemId] && dropItems[itemId].sprite) {
+            dropItems[itemId].sprite.setVisible(false);
+            if (dropItems[itemId].text) dropItems[itemId].text.setVisible(false);
+        }
+    }
+}
+
+// 显示主世界元素（离开竞技场时）
+function showMainWorldElements() {
+    // 显示所有怪物
+    for (let mid in monsters) {
+        if (monsters[mid]) {
+            monsters[mid].setVisible(true);
+            if (monsters[mid].levelText) monsters[mid].levelText.setVisible(true);
+            if (monsters[mid].hpBar) monsters[mid].hpBar.setVisible(true);
+            if (monsters[mid].hpBg) monsters[mid].hpBg.setVisible(true);
+        }
+    }
+    
+    // 显示其他玩家
+    for (let pid in players) {
+        if (pid === playerId) continue;
+        if (players[pid]) {
+            players[pid].setVisible(true);
+            if (players[pid].nicknameText) players[pid].nicknameText.setVisible(true);
+            if (players[pid].weaponSprite) players[pid].weaponSprite.setVisible(true);
+        }
+    }
+    
+    // 显示掉落物
+    for (let itemId in dropItems) {
+        if (dropItems[itemId] && dropItems[itemId].sprite) {
+            dropItems[itemId].sprite.setVisible(true);
+            if (dropItems[itemId].text) dropItems[itemId].text.setVisible(true);
+        }
+    }
+}
+
+// 竞技场原始位置
+let arenaOriginalPos = null;
+// 竞技场原始缩放
+let arenaOriginalScale = 1;
+// 竞技场玩家精灵
+let arenaPlayerSprites = {};
+// 竞技场背景
+let arenaBackground = null;
+// 竞技场标题文字
+let arenaTitleText = null;
+// 竞技场UI
+let arenaUIContainer = null;
+
+// 创建竞技场地图背景
+function createArenaMapBackground() {
+    if (!currentScene || !arenaMap) return;
+    
+    const offsetY = arenaMap.offsetY || 0;
+    const tileSize = arenaMap.tileSize || 3000;
+    const arenaW = arenaMap.width;
+    const arenaH = arenaMap.height;
+    
+    // 创建竞技场背景
+    const graphics = currentScene.add.graphics();
+    
+    // 铺设亮灰色石制瓦片地面 (3000x3000)
+    const tileStartX = -500;  // 居中偏移
+    const tileStartY = offsetY - 500;
+    
+    // 石制瓦片底色
+    graphics.fillStyle(0x9a9a9a, 1);  // 亮灰色
+    graphics.fillRect(tileStartX, tileStartY, tileSize, tileSize);
+    
+    // 绘制瓦片网格（模拟石砖）
+    const brickSize = 64;
+    graphics.lineStyle(1, 0x7a7a7a, 0.5);
+    for (let x = tileStartX; x <= tileStartX + tileSize; x += brickSize) {
+        graphics.lineBetween(x, tileStartY, x, tileStartY + tileSize);
+    }
+    for (let y = tileStartY; y <= tileStartY + tileSize; y += brickSize) {
+        graphics.lineBetween(tileStartX, y, tileStartX + tileSize, y);
+    }
+    
+    // 添加一些瓦片纹理变化
+    graphics.fillStyle(0x8a8a8a, 0.3);
+    for (let i = 0; i < 50; i++) {
+        const rx = tileStartX + Math.random() * tileSize;
+        const ry = tileStartY + Math.random() * tileSize;
+        graphics.fillRect(rx, ry, brickSize, brickSize);
+    }
+    
+    // 竞技场区域 (2000x2000)，Y轴下移offsetY
+    const arenaStartX = 0;
+    const arenaStartY = offsetY;
+    
+    // 竞技场地面（稍微深一点的灰色）
+    graphics.fillStyle(0xb0b0b0, 0.3);
+    graphics.fillRect(arenaStartX, arenaStartY, arenaW, arenaH);
+    
+    // 红队区域标记
+    graphics.fillStyle(0xff4444, 0.15);
+    graphics.fillRect(arenaStartX, arenaStartY, 400, arenaH);
+    
+    // 蓝队区域标记
+    graphics.fillStyle(0x4444ff, 0.15);
+    graphics.fillRect(arenaStartX + arenaW - 400, arenaStartY, 400, arenaH);
+    
+    // 中线
+    graphics.lineStyle(4, 0xffd700, 0.6);
+    graphics.lineBetween(arenaStartX + arenaW / 2, arenaStartY, arenaStartX + arenaW / 2, arenaStartY + arenaH);
+    
+    // 绘制围栏（竞技场边界）
+    const fenceHeight = 30;
+    const fenceColor = 0x5c4033;  // 深棕色木栏
+    
+    // 上围栏
+    graphics.fillStyle(fenceColor, 1);
+    graphics.fillRect(arenaStartX - 10, arenaStartY - fenceHeight, arenaW + 20, fenceHeight);
+    // 下围栏
+    graphics.fillRect(arenaStartX - 10, arenaStartY + arenaH, arenaW + 20, fenceHeight);
+    // 左围栏
+    graphics.fillRect(arenaStartX - fenceHeight, arenaStartY - 10, fenceHeight, arenaH + 20);
+    // 右围栏
+    graphics.fillRect(arenaStartX + arenaW, arenaStartY - 10, fenceHeight, arenaH + 20);
+    
+    // 围栏装饰线
+    graphics.lineStyle(3, 0x3d2817, 1);
+    graphics.strokeRect(arenaStartX - 10, arenaStartY - 10, arenaW + 20, arenaH + 20);
+    
+    // 围栏柱子
+    const postColor = 0x4a3728;
+    graphics.fillStyle(postColor, 1);
+    const postSize = 20;
+    // 四角柱子
+    graphics.fillRect(arenaStartX - postSize, arenaStartY - postSize, postSize * 2, postSize * 2);
+    graphics.fillRect(arenaStartX + arenaW - postSize, arenaStartY - postSize, postSize * 2, postSize * 2);
+    graphics.fillRect(arenaStartX - postSize, arenaStartY + arenaH - postSize, postSize * 2, postSize * 2);
+    graphics.fillRect(arenaStartX + arenaW - postSize, arenaStartY + arenaH - postSize, postSize * 2, postSize * 2);
+    
+    graphics.setDepth(-100);
+    arenaBackground = graphics;
+    
+    // 添加竞技场标题
+    arenaTitleText = currentScene.add.text(arenaStartX + arenaW / 2, arenaStartY + 80, '⚔️ 武魂斗魂场 ⚔️', {
+        fontSize: '36px',
+        fill: '#ffd700',
+        stroke: '#000',
+        strokeThickness: 5
+    }).setOrigin(0.5).setDepth(-99);
+}
+
+// 创建竞技场内玩家精灵
+function createArenaPlayerSprites() {
+    if (!currentScene) return;
+    
+    // 清理旧精灵
+    for (let pid in arenaPlayerSprites) {
+        if (arenaPlayerSprites[pid].sprite) arenaPlayerSprites[pid].sprite.destroy();
+        if (arenaPlayerSprites[pid].nameText) arenaPlayerSprites[pid].nameText.destroy();
+        if (arenaPlayerSprites[pid].hpBar) arenaPlayerSprites[pid].hpBar.destroy();
+        if (arenaPlayerSprites[pid].hpBg) arenaPlayerSprites[pid].hpBg.destroy();
+    }
+    arenaPlayerSprites = {};
+    
+    // 为每个竞技场玩家创建精灵
+    for (let pid in arenaPlayers) {
+        if (pid === playerId) continue; // 自己用主角精灵
+        
+        const ap = arenaPlayers[pid];
+        const playerData = players[pid];
+        const isRed = ap.team === 'red';
+        
+        // 创建精灵（放大2倍）
+        const sprite = currentScene.add.sprite(ap.x, ap.y, 'player_idle');
+        sprite.setDepth(100);
+        sprite.setScale(2);
+        sprite.setTint(isRed ? 0xff6666 : 0x6666ff);
+        sprite.play('player_idle');
+        
+        // 昵称（调整位置适应放大后的精灵）
+        const nameText = currentScene.add.text(ap.x, ap.y - 70, 
+            playerData?.nickname || 'Player', {
+            fontSize: '16px',
+            fill: isRed ? '#ff6666' : '#6666ff',
+            stroke: '#000',
+            strokeThickness: 2
+        }).setOrigin(0.5).setDepth(101);
+        
+        // HP条背景（放大）
+        const hpBg = currentScene.add.rectangle(ap.x, ap.y - 50, 80, 8, 0x333333).setDepth(101);
+        // HP条
+        const hpBar = currentScene.add.rectangle(ap.x - 40, ap.y - 50, 80, 8, isRed ? 0xff0000 : 0x0000ff).setOrigin(0, 0.5).setDepth(102);
+        
+        arenaPlayerSprites[pid] = {
+            sprite,
+            nameText,
+            hpBar,
+            hpBg,
+            team: ap.team
+        };
+    }
+}
+
+// 创建竞技场UI
+function createArenaUI() {
+    if (!currentScene) return;
+    
+    const cam = currentScene.cameras.main;
+    
+    // 创建UI容器
+    arenaUIContainer = currentScene.add.container(0, 0).setScrollFactor(0).setDepth(2000);
+    
+    // 队伍信息
+    const teamText = currentScene.add.text(cam.width / 2, 20, 
+        `你是 ${arenaTeam === 'red' ? '🔴红队' : '🔵蓝队'}`, {
+        fontSize: '18px',
+        fill: arenaTeam === 'red' ? '#ff6666' : '#6666ff',
+        stroke: '#000',
+        strokeThickness: 2
+    }).setOrigin(0.5, 0);
+    
+    // 离开按钮
+    const leaveBtn = currentScene.add.text(cam.width - 80, 20, '离开', {
+        fontSize: '16px',
+        fill: '#fff',
+        backgroundColor: '#8b0000',
+        padding: { x: 10, y: 5 }
+    }).setInteractive({ useHandCursor: true });
+    leaveBtn.on('pointerdown', () => {
+        socket.send(JSON.stringify({ type: 'arena_leave' }));
+    });
+    
+    arenaUIContainer.add([teamText, leaveBtn]);
+}
+
+// 更新竞技场（在update中调用）
+function updateArena() {
+    if (!inArena || arenaState !== 'fighting') return;
+    
+    // 更新其他玩家精灵位置
+    for (let pid in arenaPlayerSprites) {
+        const ap = arenaPlayers[pid];
+        const sprites = arenaPlayerSprites[pid];
+        if (!ap || !sprites) continue;
+        
+        // 更新位置（调整适应放大后的精灵）
+        sprites.sprite.x = ap.x;
+        sprites.sprite.y = ap.y;
+        sprites.nameText.x = ap.x;
+        sprites.nameText.y = ap.y - 70;
+        sprites.hpBg.x = ap.x;
+        sprites.hpBg.y = ap.y - 50;
+        
+        // 更新HP条（放大后的尺寸）
+        const hpPercent = Math.max(0, ap.hp / ap.maxHp);
+        sprites.hpBar.x = ap.x - 40;
+        sprites.hpBar.y = ap.y - 50;
+        sprites.hpBar.width = 80 * hpPercent;
+        
+        // 如果HP为0，隐藏精灵
+        if (ap.hp <= 0) {
+            sprites.sprite.setVisible(false);
+            sprites.nameText.setVisible(false);
+            sprites.hpBar.setVisible(false);
+            sprites.hpBg.setVisible(false);
+        }
+    }
+}
+
+// 竞技场内攻击处理
+function handleArenaAttackInput() {
+    if (!inArena || arenaState !== 'fighting') return false;
+    
+    // 找到最近的敌人
+    let nearestEnemy = null;
+    let nearestDist = Infinity;
+    const myPos = players[playerId];
+    if (!myPos) return false;
+    
+    for (let pid in arenaPlayers) {
+        if (pid === playerId) continue;
+        const ap = arenaPlayers[pid];
+        if (ap.team === arenaTeam || ap.hp <= 0) continue;
+        
+        const dx = ap.x - myPos.x;
+        const dy = ap.y - myPos.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        
+        if (dist < nearestDist) {
+            nearestDist = dist;
+            nearestEnemy = pid;
+        }
+    }
+    
+    // 如果有敌人在攻击范围内
+    const attackRange = getAttackRange() + 30;
+    if (nearestEnemy && nearestDist <= attackRange) {
+        socket.send(JSON.stringify({
+            type: 'arena_attack',
+            targetId: nearestEnemy
+        }));
+        return true;
+    }
+    
+    return false;
+}
+
+// 竞技场内移动处理
+function sendArenaMove() {
+    if (!inArena || arenaState !== 'fighting') return;
+    if (!players[playerId]) return;
+    
+    socket.send(JSON.stringify({
+        type: 'arena_move',
+        x: players[playerId].x,
+        y: players[playerId].y
+    }));
+}
+
+// 显示比赛结果
+function showArenaMatchResult(winningTeam) {
+    if (!currentScene) return;
+    
+    const cam = currentScene.cameras.main;
+    const isWinner = arenaTeam === winningTeam;
+    
+    const resultText = currentScene.add.text(cam.width / 2, cam.height / 2, 
+        isWinner ? '🏆 胜利! 🏆' : '💀 失败 💀', 
+        { fontSize: '48px', fill: isWinner ? '#ffd700' : '#ff0000', fontStyle: 'bold' }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(3000);
+    
+    const subText = currentScene.add.text(cam.width / 2, cam.height / 2 + 60, 
+        '5秒后返回主世界...', 
+        { fontSize: '18px', fill: '#aaa' }
+    ).setOrigin(0.5).setScrollFactor(0).setDepth(3000);
+    
+    currentScene.time.delayedCall(5000, () => {
+        resultText.destroy();
+        subText.destroy();
+    });
+}
+
+// 关闭竞技场UI
+function closeArenaUI() {
+    if (arenaPanel) {
+        if (arenaPanel.externalButtons) {
+            arenaPanel.externalButtons.forEach(btn => btn && btn.destroy());
+        }
+        arenaPanel.destroy();
+        arenaPanel = null;
+    }
+    
+    if (arenaRecordsPanel) {
+        arenaRecordsPanel.destroy();
+        arenaRecordsPanel = null;
+    }
+    
+    if (arenaInvitePanel) {
+        arenaInvitePanel.destroy();
+        arenaInvitePanel = null;
+    }
+    
+    // 清理竞技场背景
+    if (arenaBackground) {
+        arenaBackground.destroy();
+        arenaBackground = null;
+    }
+    
+    // 清理竞技场标题
+    if (arenaTitleText) {
+        arenaTitleText.destroy();
+        arenaTitleText = null;
+    }
+    
+    // 清理竞技场玩家精灵
+    for (let pid in arenaPlayerSprites) {
+        const sprites = arenaPlayerSprites[pid];
+        if (sprites.sprite) sprites.sprite.destroy();
+        if (sprites.nameText) sprites.nameText.destroy();
+        if (sprites.hpBar) sprites.hpBar.destroy();
+        if (sprites.hpBg) sprites.hpBg.destroy();
+    }
+    arenaPlayerSprites = {};
+    
+    // 清理竞技场UI容器
+    if (arenaUIContainer) {
+        arenaUIContainer.destroy();
+        arenaUIContainer = null;
+    }
+    
+    // 恢复玩家位置和缩放
+    if (players[playerId]) {
+        if (arenaOriginalPos) {
+            players[playerId].x = arenaOriginalPos.x;
+            players[playerId].y = arenaOriginalPos.y;
+            arenaOriginalPos = null;
+        }
+        // 恢复原始缩放
+        players[playerId].setScale(arenaOriginalScale);
+        if (players[playerId].weaponSprite) {
+            players[playerId].weaponSprite.setScale(arenaOriginalScale);
+        }
+        arenaOriginalScale = 1;
+    }
+    
+    // 恢复主世界元素显示
+    showMainWorldElements();
+}
+
+
+// 显示竞技场弹丸特效
+function showArenaProjectile(startX, startY, angle, skill) {
+    if (!currentScene) return;
+    
+    const range = (skill.range || 100) * 3;
+    const endX = startX + Math.cos(angle) * range;
+    const endY = startY + Math.sin(angle) * range;
+    
+    // 获取技能颜色
+    const color = getSkillColor(skill.element);
+    const colorHex = parseInt(color.replace('#', ''), 16);
+    
+    // 创建弹丸
+    const projectile = currentScene.add.circle(startX, startY, 12, colorHex, 1);
+    projectile.setDepth(200);
+    
+    // 弹丸拖尾
+    const trail = currentScene.add.graphics();
+    trail.setDepth(199);
+    
+    // 弹丸飞行动画
+    currentScene.tweens.add({
+        targets: projectile,
+        x: endX,
+        y: endY,
+        duration: 400,
+        ease: 'Linear',
+        onUpdate: () => {
+            // 绘制拖尾
+            trail.clear();
+            trail.lineStyle(8, colorHex, 0.5);
+            trail.lineBetween(startX, startY, projectile.x, projectile.y);
+        },
+        onComplete: () => {
+            // 爆炸效果
+            const explosion = currentScene.add.circle(projectile.x, projectile.y, 20, colorHex, 0.8);
+            explosion.setDepth(200);
+            currentScene.tweens.add({
+                targets: explosion,
+                scaleX: 2,
+                scaleY: 2,
+                alpha: 0,
+                duration: 200,
+                onComplete: () => explosion.destroy()
+            });
+            
+            projectile.destroy();
+            trail.destroy();
+        }
+    });
 }

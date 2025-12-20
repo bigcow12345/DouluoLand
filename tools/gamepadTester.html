@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>手柄键位测试工具</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #fff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        h1 { text-align: center; margin-bottom: 20px; color: #00d4ff; }
+        .status {
+            text-align: center;
+            padding: 15px;
+            margin-bottom: 20px;
+            border-radius: 10px;
+            font-size: 18px;
+        }
+        .status.disconnected { background: #ff4444; }
+        .status.connected { background: #44ff44; color: #000; }
+        .container { display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; }
+        .panel {
+            background: rgba(255,255,255,0.1);
+            border-radius: 15px;
+            padding: 20px;
+            min-width: 300px;
+        }
+        .panel h2 { margin-bottom: 15px; color: #ffaa00; font-size: 18px; }
+        .buttons-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+        }
+        .button-item {
+            background: #333;
+            border-radius: 8px;
+            padding: 10px;
+            text-align: center;
+            transition: all 0.1s;
+        }
+        .button-item.pressed {
+            background: #00ff00;
+            color: #000;
+            transform: scale(1.1);
+            box-shadow: 0 0 20px #00ff00;
+        }
+        .button-item .index { font-size: 24px; font-weight: bold; }
+        .button-item .value { font-size: 12px; color: #888; }
+        .button-item.pressed .value { color: #333; }
+        .axis-item {
+            display: flex;
+            align-items: center;
+            margin-bottom: 10px;
+            gap: 10px;
+        }
+        .axis-item .label { width: 80px; }
+        .axis-bar {
+            flex: 1;
+            height: 20px;
+            background: #333;
+            border-radius: 10px;
+            position: relative;
+            overflow: hidden;
+        }
+        .axis-fill {
+            position: absolute;
+            top: 0;
+            height: 100%;
+            background: #00d4ff;
+            transition: all 0.05s;
+        }
+        .axis-value {
+            width: 60px;
+            text-align: right;
+            font-family: monospace;
+        }
+        .log-panel {
+            max-height: 300px;
+            overflow-y: auto;
+            background: #111;
+            border-radius: 10px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 14px;
+        }
+        .log-item { padding: 5px 0; border-bottom: 1px solid #333; }
+        .log-item.press { color: #00ff00; }
+        .log-item.release { color: #ff8800; }
+        .clear-btn {
+            margin-top: 10px;
+            padding: 10px 20px;
+            background: #ff4444;
+            border: none;
+            border-radius: 5px;
+            color: #fff;
+            cursor: pointer;
+        }
+        .clear-btn:hover { background: #ff6666; }
+    </style>
+</head>
+<body>
+    <h1>🎮 手柄键位测试工具</h1>
+    <div id="status" class="status disconnected">未检测到手柄，请连接手柄并按任意键</div>
+    
+    <div class="container">
+        <div class="panel">
+            <h2>按钮 (Buttons)</h2>
+            <div id="buttons" class="buttons-grid"></div>
+        </div>
+        
+        <div class="panel">
+            <h2>摇杆/扳机 (Axes)</h2>
+            <div id="axes"></div>
+        </div>
+        
+        <div class="panel" style="min-width: 400px;">
+            <h2>按键日志</h2>
+            <div id="log" class="log-panel"></div>
+            <button class="clear-btn" onclick="clearLog()">清空日志</button>
+        </div>
+    </div>
+
+    <script>
+        let lastButtonStates = [];
+        let logEntries = [];
+        
+        function updateStatus(connected, gamepad) {
+            const status = document.getElementById('status');
+            if (connected && gamepad) {
+                status.className = 'status connected';
+                status.textContent = `✓ 已连接: ${gamepad.id}`;
+            } else {
+                status.className = 'status disconnected';
+                status.textContent = '未检测到手柄，请连接手柄并按任意键';
+            }
+        }
+        
+        function initButtons(count) {
+            const container = document.getElementById('buttons');
+            container.innerHTML = '';
+            for (let i = 0; i < count; i++) {
+                const div = document.createElement('div');
+                div.className = 'button-item';
+                div.id = `btn-${i}`;
+                div.innerHTML = `<div class="index">${i}</div><div class="value">0.00</div>`;
+                container.appendChild(div);
+            }
+            lastButtonStates = new Array(count).fill(false);
+        }
+        
+        function initAxes(count) {
+            const container = document.getElementById('axes');
+            container.innerHTML = '';
+            const labels = ['左摇杆X', '左摇杆Y', '右摇杆X', '右摇杆Y', 'LT', 'RT'];
+            for (let i = 0; i < count; i++) {
+                const div = document.createElement('div');
+                div.className = 'axis-item';
+                div.innerHTML = `
+                    <div class="label">轴${i} ${labels[i] || ''}</div>
+                    <div class="axis-bar">
+                        <div class="axis-fill" id="axis-fill-${i}"></div>
+                    </div>
+                    <div class="axis-value" id="axis-val-${i}">0.00</div>
+                `;
+                container.appendChild(div);
+            }
+        }
+        
+        function addLog(message, type) {
+            const now = new Date().toLocaleTimeString();
+            logEntries.unshift({ time: now, message, type });
+            if (logEntries.length > 50) logEntries.pop();
+            
+            const container = document.getElementById('log');
+            container.innerHTML = logEntries.map(e => 
+                `<div class="log-item ${e.type}">[${e.time}] ${e.message}</div>`
+            ).join('');
+        }
+        
+        function clearLog() {
+            logEntries = [];
+            document.getElementById('log').innerHTML = '';
+        }
+        
+        function updateGamepad() {
+            const gamepads = navigator.getGamepads();
+            let gp = null;
+            
+            for (let i = 0; i < gamepads.length; i++) {
+                if (gamepads[i]) {
+                    gp = gamepads[i];
+                    break;
+                }
+            }
+            
+            if (!gp) {
+                updateStatus(false);
+                requestAnimationFrame(updateGamepad);
+                return;
+            }
+            
+            updateStatus(true, gp);
+            
+            // 初始化UI（只在按钮数量变化时）
+            if (lastButtonStates.length !== gp.buttons.length) {
+                initButtons(gp.buttons.length);
+                initAxes(gp.axes.length);
+            }
+            
+            // 更新按钮状态
+            for (let i = 0; i < gp.buttons.length; i++) {
+                const btn = gp.buttons[i];
+                const pressed = btn.pressed || btn.value > 0.5;
+                const elem = document.getElementById(`btn-${i}`);
+                
+                if (elem) {
+                    elem.className = pressed ? 'button-item pressed' : 'button-item';
+                    elem.querySelector('.value').textContent = btn.value.toFixed(2);
+                }
+                
+                // 检测按下/释放
+                if (pressed && !lastButtonStates[i]) {
+                    addLog(`按钮 ${i} 按下 (isButtonJustPressed(gp, ${i}))`, 'press');
+                } else if (!pressed && lastButtonStates[i]) {
+                    addLog(`按钮 ${i} 释放`, 'release');
+                }
+                lastButtonStates[i] = pressed;
+            }
+            
+            // 更新摇杆/扳机
+            for (let i = 0; i < gp.axes.length; i++) {
+                const value = gp.axes[i];
+                const fill = document.getElementById(`axis-fill-${i}`);
+                const valElem = document.getElementById(`axis-val-${i}`);
+                
+                if (fill && valElem) {
+                    // 将 -1~1 映射到 0~100%
+                    const percent = (value + 1) / 2 * 100;
+                    fill.style.left = '50%';
+                    fill.style.width = `${Math.abs(value) * 50}%`;
+                    fill.style.left = value < 0 ? `${50 - Math.abs(value) * 50}%` : '50%';
+                    valElem.textContent = value.toFixed(2);
+                }
+            }
+            
+            requestAnimationFrame(updateGamepad);
+        }
+        
+        // 监听手柄连接
+        window.addEventListener('gamepadconnected', (e) => {
+            addLog(`手柄已连接: ${e.gamepad.id}`, 'press');
+        });
+        
+        window.addEventListener('gamepaddisconnected', (e) => {
+            addLog(`手柄已断开: ${e.gamepad.id}`, 'release');
+        });
+        
+        // 开始循环
+        updateGamepad();
+    </script>
+</body>
+</html>

@@ -166,7 +166,7 @@ const BEAST_SKILLS = {
                 range: 0,
                 cooldown: 20000,
                 visual: 'heal',
-                description: '恢复50点生命值'
+                description: '恢复生命值'
             },
             {
                 id: 'tidal_wave',
@@ -728,7 +728,7 @@ const BEAST_SKILLS = {
                 damage: 100,
                 range: 350,
                 aoe: true,
-                aoeRadius: 300,
+                aoeRadius: 230,
                 knockback: true,
                 duration: 5000,
                 cooldown: 15000,
@@ -755,7 +755,7 @@ const BEAST_SKILLS = {
                 damage: 250,
                 range: 300,
                 aoe: true,
-                aoeRadius: 250,
+                aoeRadius: 210,
                 stun: 2000,
                 cooldown: 18000,
                 visual: 'explosion',

@@ -1,3 +1,112 @@
 {
-  "soulBones": []
+  "soulBones": [
+    {
+      "part": "leftArm",
+      "boneType": "leftArm_thunder",
+      "boneName": "雷霆左臂骨",
+      "rarity": "epic",
+      "passive": {
+        "id": "chain_lightning",
+        "name": "连锁闪电",
+        "description": "攻击时15%概率触发连锁闪电，对周围3个敌人造成50%攻击力的雷电伤害",
+        "type": "proc",
+        "trigger": "on_attack",
+        "chance": 0.15,
+        "effect": {
+          "damage": 0.5,
+          "targets": 3,
+          "element": "lightning",
+          "range": 150
+        }
+      },
+      "level": 100,
+      "sellerId": "1766111115433177",
+      "sellTime": 1766111249597
+    },
+    {
+      "part": "rightArm",
+      "boneType": "rightArm_critical",
+      "boneName": "致命右臂骨",
+      "rarity": "epic",
+      "passive": {
+        "id": "deadly_strike",
+        "name": "致命一击",
+        "description": "暴击伤害提升50%，暴击时有30%概率重置技能冷却",
+        "type": "critical",
+        "trigger": "on_crit",
+        "effect": {
+          "critDamageBonus": 0.5,
+          "resetCooldownChance": 0.3
+        }
+      },
+      "level": 87,
+      "sellerId": "1766111115433177",
+      "sellTime": 1766111250167
+    },
+    {
+      "part": "head",
+      "boneType": "head_insight",
+      "boneName": "洞察头骨",
+      "rarity": "epic",
+      "passive": {
+        "id": "sixth_sense",
+        "name": "第六感",
+        "description": "HP低于30%时，自动进入预知状态，闪避率+50%，持续10秒，冷却3分钟",
+        "type": "defensive",
+        "trigger": "on_low_hp",
+        "threshold": 0.3,
+        "effect": {
+          "dodgeRate": 50,
+          "duration": 10000,
+          "cooldown": 180000
+        }
+      },
+      "level": 100,
+      "sellerId": "1766111115433177",
+      "sellTime": 1766111250633
+    },
+    {
+      "part": "leftLeg",
+      "boneType": "leftLeg_wind",
+      "boneName": "疾风左腿骨",
+      "rarity": "epic",
+      "passive": {
+        "id": "wind_walk",
+        "name": "风之步",
+        "description": "移动时积累风之力，满100层后下次攻击附带100%攻击力的风属性伤害并清空层数",
+        "type": "stack",
+        "trigger": "on_move",
+        "effect": {
+          "maxStacks": 100,
+          "stackPerMove": 1,
+          "bonusDamage": 1,
+          "element": "wind"
+        }
+      },
+      "level": 100,
+      "sellerId": "1766111115433177",
+      "sellTime": 1766111251018
+    },
+    {
+      "part": "head",
+      "boneType": "head_wisdom",
+      "boneName": "智慧头骨",
+      "rarity": "rare",
+      "passive": {
+        "id": "mental_fortress",
+        "name": "精神堡垒",
+        "description": "受到致命伤害时，消耗全部MP抵消伤害并获得3秒无敌，冷却时间5分钟",
+        "type": "survival",
+        "trigger": "on_fatal_damage",
+        "effect": {
+          "consumeAllMp": true,
+          "invincible": 3000,
+          "cooldown": 300000
+        }
+      },
+      "level": 59,
+      "sellerId": "1766144454385657",
+      "sellTime": 1766145984889
+    }
+  ]
 }

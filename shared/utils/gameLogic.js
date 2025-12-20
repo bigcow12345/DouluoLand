@@ -1,18 +1,45 @@
 // 游戏逻辑工具函数
 
-// 计算魂环吸收成功率
-function calculateAbsorbSuccessRate(playerLevel, ringLevel) {
-    const levelDiff = Math.abs(ringLevel - playerLevel);
+// 计算凝魂丹提供的成功率加成
+// 第1颗+10%，第2颗+8%，第3颗+6%...递减
+// 10颗总计: 10+8+6+4+2+2+2+2+2+2 = 40%
+function calculateAbsorbPillBonus(pillCount) {
+    if (pillCount <= 0) return 0;
     
-    // 安全范围内 100% 成功
+    let bonus = 0;
+    for (let i = 1; i <= pillCount; i++) {
+        // 前5颗递减：10%, 8%, 6%, 4%, 2%
+        // 之后每颗固定2%
+        if (i <= 5) {
+            bonus += (12 - i * 2) / 100; // 10%, 8%, 6%, 4%, 2%
+        } else {
+            bonus += 0.01; // 固定1%
+        }
+    }
+    return bonus;
+}
+
+// 计算魂环吸收成功率
+// pillCount: 玩家服用的凝魂丹数量
+function calculateAbsorbSuccessRate(playerLevel, ringLevel, pillCount = 0) {
+    const levelDiff = ringLevel - playerLevel; // 魂环等级 - 玩家等级
+    
+    // 魂环等级低于或等于玩家等级+5，100%成功
     if (levelDiff <= 5) {
         return 1.0;
     }
     
-    // 超出范围，成功率递减
-    // 每超出1级，成功率降低10%
-    const successRate = Math.max(0, 1.0 - (levelDiff - 5) * 0.1);
-    return successRate;
+    // 基础成功率：超出5级后，每超1级降低10%
+    // 例如：玩家10级，魂环15级 -> levelDiff=5 -> 100%
+    //       玩家10级，魂环16级 -> levelDiff=6 -> 90%
+    //       玩家10级，魂环20级 -> levelDiff=10 -> 50%
+    let baseRate = Math.max(0, 1.0 - (levelDiff - 5) * 0.1);
+    
+    // 加上凝魂丹加成
+    const pillBonus = calculateAbsorbPillBonus(pillCount);
+    const finalRate = Math.min(1.0, baseRate + pillBonus);
+    
+    return finalRate;
 }
 
 // 检查是否在瓶颈期
@@ -27,8 +54,8 @@ function isAtBottleneck(level, hasRingAtLevel) {
 
 // 计算魂兽体型缩放
 function calculateBeastScale(level) {
-    // 基础大小 1.0，每10级增加 0.3
-    return 1.0 + Math.floor(level / 10) * 0.5;
+    // 基础大小 1.0，每10级增加 1
+    return 0.5 + Math.floor(level / 10) * 1;
 }
 
 // 计算魂兽属性（基于等级）
@@ -71,7 +98,8 @@ function calculateRingLevelBonus(soulRings) {
 }
 
 // 计算玩家属性（基于等级和武魂）
-function calculatePlayerStats(level, soulSpirit, soulRings, soulBones) {
+// training 参数可选，包含 hpBonus, mpBonus, defenseBonus
+function calculatePlayerStats(level, soulSpirit, soulRings, soulBones, training) {
     const baseHp = 100;
     const baseMp = 100;
     const baseAttack = 10;
@@ -105,6 +133,13 @@ function calculatePlayerStats(level, soulSpirit, soulRings, soulBones) {
     }
     attack += boneBonus;
     defense += boneBonus;
+    
+    // 体魄锻炼加成
+    if (training) {
+        hp += training.hpBonus || 0;
+        mp += training.mpBonus || 0;
+        defense += training.defenseBonus || 0;
+    }
     
     return {
         maxHp: hp,
@@ -165,6 +200,7 @@ function generateSoulBoneDrop(beastConfig, beastLevel) {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         calculateAbsorbSuccessRate,
+        calculateAbsorbPillBonus,
         isAtBottleneck,
         calculateBeastScale,
         calculateBeastStats,

@@ -17,12 +17,14 @@ process.on('unhandledRejection', (reason, promise) => {
 const playerDataManager = require('./playerData.js');
 
 // 加载共享配置
-const { generateRandomSoulSpirit } = require('../shared/config/soulSpirits.js');
-const { MAP_AREAS, getAreaByPosition, isInSafeZone } = require('../shared/config/maps.js');
+const { generateRandomSoulSpirit, WEAPON_SPIRITS, BEAST_SPIRITS } = require('../shared/config/soulSpirits.js');
+const { MAP_AREAS, getAreaByPosition, isInSafeZone, calculateBoneDropChance } = require('../shared/config/maps.js');
 const { 
-    calculateAbsorbSuccessRate, 
+    calculateAbsorbSuccessRate,
+    calculateAbsorbPillBonus,
     isAtBottleneck,
     calculatePlayerStats,
+    calculateExpRequired,
     applyAbsorbFailurePenalty,
     generateSoulRingDrop
 } = require('../shared/utils/gameLogic.js');
@@ -158,6 +160,406 @@ if (Object.keys(savedMonstersData).length > 0) {
 // 掉落物品
 let dropItems = {};
 
+/* =========================
+   武魂斗魂场系统
+========================= */
+// 竞技场房间 { roomId: { hostId, redTeam: [], blueTeam: [], state: 'waiting'|'fighting', invites: {} } }
+let arenaRooms = {};
+// 竞技场战绩记录 [{ winner, loser, winnerLevel, loserLevel, timestamp }]
+let arenaRecords = [];
+// 加载保存的战绩
+const savedArenaRecords = playerDataManager.loadArenaRecords ? playerDataManager.loadArenaRecords() : [];
+if (savedArenaRecords && savedArenaRecords.length > 0) {
+    arenaRecords = savedArenaRecords;
+    console.log('[INIT] 加载竞技场战绩:', arenaRecords.length, '条');
+}
+
+// 竞技场地图配置（地图下移1000，避免被城镇挡住）
+const ARENA_MAP = {
+    width: 2000,
+    height: 2000,
+    offsetY: 1000,  // Y轴偏移量
+    tileSize: 3000, // 瓦片铺设范围
+    redSpawn: { x: 300, y: 1000 + 1000 },   // 加上偏移
+    blueSpawn: { x: 1700, y: 1000 + 1000 }  // 加上偏移
+};
+const readline = require('readline');
+const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout
+});
+
+console.log('[GM] 控制台命令已启用，输入 help 查看命令列表');
+
+rl.on('line', (input) => {
+    const args = input.trim().split(' ');
+    const cmd = args[0].toLowerCase();
+    
+    switch (cmd) {
+        case 'help':
+            console.log('=== GM命令列表 ===');
+            console.log('help                    - 显示帮助');
+            console.log('list                    - 列出在线玩家');
+            console.log('reload <昵称>           - 重载玩家数据');
+            console.log('gold <昵称> <数量>      - 设置金币');
+            console.log('level <昵称> <等级>     - 设置等级');
+            console.log('hp <昵称> <数值>        - 设置HP/MaxHP');
+            console.log('mp <昵称> <数值>        - 设置MP/MaxMP');
+            console.log('attack <昵称> <数值>    - 设置攻击力');
+            console.log('exp <昵称> <数值>       - 增加经验');
+            console.log('meat <昵称> <数量>      - 给予肉');
+            console.log('potion <昵称> <数量>    - 给予药水');
+            console.log('save                    - 手动保存所有数据');
+            console.log('tp <昵称> <x> <y>       - 传送玩家');
+            console.log('kick <昵称>             - 踢出玩家');
+            console.log('fixskills <昵称>        - 修复玩家技能');
+            console.log('==================');
+            break;
+            
+        case 'list':
+            console.log('=== 在线玩家 ===');
+            for (let pid in players) {
+                const p = players[pid];
+                console.log(`  ${p.nickname || '未知'} - Lv${p.stats?.level || 1} HP:${p.stats?.hp || 0} 位置:(${Math.round(p.x)},${Math.round(p.y)})`);
+            }
+            console.log(`总计: ${Object.keys(players).length} 人`);
+            break;
+            
+        case 'reload': {
+            const nickname = args[1];
+            if (!nickname) {
+                console.log('[GM] 用法: reload <昵称>');
+                break;
+            }
+            const reloaded = playerDataManager.hotReloadPlayer(nickname);
+            if (reloaded) {
+                // 找到在线玩家并更新
+                for (let pid in players) {
+                    if (players[pid].nickname === nickname) {
+                        players[pid].stats = reloaded.stats || players[pid].stats;
+                        players[pid].inventory = reloaded.inventory || players[pid].inventory;
+                        syncPlayerData(pid);
+                        console.log(`[GM] 已重载并同步: ${nickname}`);
+                        break;
+                    }
+                }
+            } else {
+                console.log(`[GM] 找不到玩家: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'gold': {
+            const [, nickname, amount] = args;
+            if (!nickname || !amount) {
+                console.log('[GM] 用法: gold <昵称> <数量>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                players[pid].inventory.gold = parseInt(amount);
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 金币设为 ${amount}`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'level': {
+            const [, nickname, level] = args;
+            if (!nickname || !level) {
+                console.log('[GM] 用法: level <昵称> <等级>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                const newLevel = parseInt(level);
+                players[pid].stats.level = newLevel;
+                players[pid].stats.maxHp = 100 + (newLevel - 1) * 20;
+                players[pid].stats.maxMp = 100 + (newLevel - 1) * 10;
+                players[pid].stats.hp = players[pid].stats.maxHp;
+                players[pid].stats.mp = players[pid].stats.maxMp;
+                players[pid].stats.maxExp = newLevel * 100;
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 等级设为 ${newLevel}`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'hp': {
+            const [, nickname, value] = args;
+            if (!nickname || !value) {
+                console.log('[GM] 用法: hp <昵称> <数值>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                const hp = parseInt(value);
+                players[pid].stats.maxHp = hp;
+                players[pid].stats.hp = hp;
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} HP设为 ${hp}`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'mp': {
+            const [, nickname, value] = args;
+            if (!nickname || !value) {
+                console.log('[GM] 用法: mp <昵称> <数值>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                const mp = parseInt(value);
+                players[pid].stats.maxMp = mp;
+                players[pid].stats.mp = mp;
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} MP设为 ${mp}`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'attack': {
+            const [, nickname, value] = args;
+            if (!nickname || !value) {
+                console.log('[GM] 用法: attack <昵称> <数值>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                players[pid].stats.attack = parseInt(value);
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 攻击力设为 ${value}`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'exp': {
+            const [, nickname, value] = args;
+            if (!nickname || !value) {
+                console.log('[GM] 用法: exp <昵称> <数值>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                players[pid].stats.exp += parseInt(value);
+                // 检查升级
+                while (players[pid].stats.exp >= players[pid].stats.maxExp) {
+                    players[pid].stats.exp -= players[pid].stats.maxExp;
+                    players[pid].stats.level++;
+                    players[pid].stats.maxExp = players[pid].stats.level * 100;
+                    players[pid].stats.maxHp = 100 + (players[pid].stats.level - 1) * 20;
+                    players[pid].stats.maxMp = 100 + (players[pid].stats.level - 1) * 10;
+                }
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 增加 ${value} 经验`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'meat': {
+            const [, nickname, amount] = args;
+            if (!nickname || !amount) {
+                console.log('[GM] 用法: meat <昵称> <数量>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                players[pid].inventory.meat = (players[pid].inventory.meat || 0) + parseInt(amount);
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 获得 ${amount} 块肉`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'potion': {
+            const [, nickname, amount] = args;
+            if (!nickname || !amount) {
+                console.log('[GM] 用法: potion <昵称> <数量>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                players[pid].inventory.potions = (players[pid].inventory.potions || 0) + parseInt(amount);
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 获得 ${amount} 瓶药水`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'tp': {
+            const [, nickname, x, y] = args;
+            if (!nickname || !x || !y) {
+                console.log('[GM] 用法: tp <昵称> <x> <y>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                players[pid].x = parseInt(x);
+                players[pid].y = parseInt(y);
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 传送到 (${x}, ${y})`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'kick': {
+            const nickname = args[1];
+            if (!nickname) {
+                console.log('[GM] 用法: kick <昵称>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid] && players[pid].ws) {
+                players[pid].ws.close();
+                console.log(`[GM] 已踢出: ${nickname}`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+        
+        case 'save':
+            console.log('[GM] 手动保存中...');
+            for (let pid in players) {
+                const player = players[pid];
+                if (player.nickname) {
+                    playerDataManager.updatePlayer(player.nickname, {
+                        position: { x: player.x, y: player.y },
+                        stats: player.stats,
+                        inventory: player.inventory
+                    });
+                }
+            }
+            playerDataManager.saveAllPlayers();
+            playerDataManager.saveShopData(shopInventory);
+            playerDataManager.saveMonstersData(monsters);
+            console.log('[GM] 保存完成');
+            break;
+        
+        case 'fixskills': {
+            // 修复玩家技能：为每个魂环重新分配技能
+            const nickname = args[1];
+            if (!nickname) {
+                console.log('[GM] 用法: fixskills <昵称>');
+                break;
+            }
+            const pid = findPlayerByNickname(nickname);
+            if (pid && players[pid]) {
+                const player = players[pid];
+                const oldSkillCount = player.stats.skills.length;
+                
+                // 清空现有技能
+                player.stats.skills = [];
+                
+                // 为每个魂环重新分配技能
+                player.stats.soulRings.forEach((ring, index) => {
+                    const beastType = ring.beastId;
+                    if (BEAST_SKILLS[beastType]) {
+                        const beastSkills = BEAST_SKILLS[beastType].skills;
+                        if (beastSkills && beastSkills.length > 0) {
+                            // 找出该魂兽已解锁的技能数量
+                            const unlockedFromThisBeast = player.stats.skills.filter(s => s.beastType === beastType).length;
+                            
+                            if (unlockedFromThisBeast < beastSkills.length) {
+                                const newSkill = {
+                                    ...beastSkills[unlockedFromThisBeast],
+                                    ringIndex: index,
+                                    beastType: beastType,
+                                    element: ring.element
+                                };
+                                player.stats.skills.push(newSkill);
+                            } else {
+                                // 强化版技能
+                                const randomSkill = beastSkills[Math.floor(Math.random() * beastSkills.length)];
+                                const enhancedSkill = {
+                                    ...randomSkill,
+                                    id: randomSkill.id + '_' + (index + 1),
+                                    name: randomSkill.name + '·强',
+                                    damage: randomSkill.damage ? Math.floor(randomSkill.damage * 1.3) : undefined,
+                                    ringIndex: index,
+                                    beastType: beastType,
+                                    element: ring.element
+                                };
+                                player.stats.skills.push(enhancedSkill);
+                            }
+                        }
+                    } else {
+                        // 通用技能
+                        const genericSkill = {
+                            id: 'soul_strike_' + (index + 1),
+                            name: '魂力冲击',
+                            type: 'attack',
+                            damage: 20 + (index + 1) * 5,
+                            range: 60,
+                            cooldown: 3000,
+                            visual: 'projectile',
+                            ringIndex: index,
+                            beastType: beastType,
+                            element: ring.element,
+                            description: '释放魂力攻击敌人'
+                        };
+                        player.stats.skills.push(genericSkill);
+                    }
+                });
+                
+                syncPlayerData(pid);
+                console.log(`[GM] ${nickname} 技能已修复: ${oldSkillCount} -> ${player.stats.skills.length}`);
+            } else {
+                console.log(`[GM] 玩家不在线: ${nickname}`);
+            }
+            break;
+        }
+            
+        default:
+            if (cmd) {
+                console.log(`[GM] 未知命令: ${cmd}，输入 help 查看帮助`);
+            }
+    }
+});
+
+// 根据昵称查找玩家ID
+function findPlayerByNickname(nickname) {
+    for (let pid in players) {
+        if (players[pid].nickname === nickname) {
+            return pid;
+        }
+    }
+    return null;
+}
+
+// 同步玩家数据到客户端
+function syncPlayerData(pid) {
+    const player = players[pid];
+    if (player && player.ws && player.ws.readyState === WebSocket.OPEN) {
+        player.ws.send(JSON.stringify({
+            type: 'full_sync',
+            stats: player.stats,
+            inventory: player.inventory,
+            x: player.x,
+            y: player.y
+        }));
+    }
+}
+
 // 游戏常量
 const MONSTER_SPAWN_INTERVAL = 1000; // 1秒检查一次生成
 const MONSTERS_PER_AREA = { min: 20, max: 30 }; // 每个区域20-30只魂兽
@@ -255,7 +657,23 @@ wss.on('connection', (ws) => {
             // 加载已有数据
             // 加载玩家数据
             soulSpirit = savedData.stats.soulSpirit;
+            
+            // 更新武魂配置（确保使用最新的transformBonus等配置）
+            if (soulSpirit && soulSpirit.id) {
+                const allSpirits = { ...WEAPON_SPIRITS, ...BEAST_SPIRITS };
+                const latestConfig = allSpirits[soulSpirit.id];
+                if (latestConfig) {
+                    // 更新transformBonus为最新配置
+                    soulSpirit.transformBonus = latestConfig.transformBonus;
+                    // 也可以更新其他可能变化的配置
+                    soulSpirit.baseStats = latestConfig.baseStats;
+                    console.log('[LOGIN] 更新武魂配置:', soulSpirit.id, 'transformBonus:', JSON.stringify(latestConfig.transformBonus));
+                }
+            }
+            
             stats = savedData.stats;
+            // 确保stats.soulSpirit也更新了
+            stats.soulSpirit = soulSpirit;
             // 确保skills字段存在（兼容旧数据）
             if (!stats.skills) {
                 stats.skills = [];
@@ -287,6 +705,22 @@ wss.on('connection', (ws) => {
             if (stats.defense === undefined) {
                 stats.defense = 0;
             }
+            // 确保attack字段存在（兼容旧数据）
+            if (stats.attack === undefined) {
+                // 重新计算攻击力
+                const calcStats = calculatePlayerStats(
+                    stats.level,
+                    stats.soulSpirit,
+                    stats.soulRings,
+                    stats.soulBones,
+                    stats.training
+                );
+                stats.attack = calcStats.attack;
+            }
+            // 确保speed字段存在
+            if (stats.speed === undefined) {
+                stats.speed = stats.soulSpirit?.baseStats?.speed || 0;
+            }
             inventory = savedData.inventory;
             position = savedData.position || { x: 0, y: 0 };
             // 加载技能
@@ -294,15 +728,21 @@ wss.on('connection', (ws) => {
             // 创建新玩家
             // 创建新玩家
             soulSpirit = generateRandomSoulSpirit();
+            
+            // 计算初始攻击力（基于武魂）
+            const initialAttack = 10 + (soulSpirit.baseStats?.attack || 0);
+            
             stats = {
-                level: 10,
+                level: 1,
                 exp: 0,
-                maxExp: 1000,
-                hp: 1000,
+                maxExp: 100,
+                hp: 100,
                 maxHp: 100,
                 mp: 100,
                 maxMp: 100,
+                attack: initialAttack,  // 初始攻击力
                 defense: 0,
+                speed: soulSpirit.baseStats?.speed || 0,  // 初始速度
                 soulSpirit: soulSpirit,
                 soulRings: [],
                 soulBones: {
@@ -371,7 +811,8 @@ wss.on('connection', (ws) => {
                     y: players[pid].y,
                     nickname: players[pid].nickname,
                     ringsDisplayed: players[pid].ringsDisplayed,
-                    soulRings: players[pid].stats.soulRings
+                    soulRings: players[pid].stats.soulRings,
+                    isTraining: players[pid].isTraining || false
                 }));
             }
         }
@@ -410,7 +851,8 @@ wss.on('connection', (ws) => {
             y: players[id].y,
             nickname: nickname,
             ringsDisplayed: false,
-            soulRings: players[id].stats.soulRings
+            soulRings: players[id].stats.soulRings,
+            isTraining: false
         }, ws);
     }
 
@@ -471,12 +913,13 @@ wss.on('connection', (ws) => {
                 }));
             }
 
-            broadcast({
+            // 使用区域广播，只通知附近玩家（优化性能）
+            broadcastInRange({
                 type: 'player_move',
                 id: id,
                 x: data.x,
                 y: data.y
-            }, ws);
+            }, data.x, data.y, id);
         }
 
         // 攻击
@@ -527,10 +970,99 @@ wss.on('connection', (ws) => {
             const player = players[id];
             if (player) {
                 player.isTraining = !player.isTraining;
+                // 通知自己
                 player.ws.send(JSON.stringify({
                     type: 'training_status',
                     isTraining: player.isTraining
                 }));
+                // 广播给所有其他玩家
+                broadcast({
+                    type: 'player_training',
+                    playerId: id,
+                    isTraining: player.isTraining
+                }, id);
+            }
+        }
+        
+        // 变身开关（仅兽武魂可用）
+        if (data.type === 'toggle_transform') {
+            const player = players[id];
+            if (player && player.stats.soulSpirit && player.stats.soulSpirit.type === 'beast') {
+                player.isTransformed = !player.isTransformed;
+                
+                // 先计算基础属性（不含变身加成）
+                const baseStats = calculatePlayerStats(
+                    player.stats.level,
+                    player.stats.soulSpirit,
+                    player.stats.soulRings,
+                    player.stats.soulBones,
+                    player.stats.training
+                );
+                
+                // 计算变身加成（百分比）
+                const transformBonus = player.stats.soulSpirit.transformBonus || {};
+                console.log('[TRANSFORM DEBUG] transformBonus:', JSON.stringify(transformBonus));
+                
+                let newAttack = baseStats.attack;
+                let newDefense = baseStats.defense;
+                let newSpeed = player.stats.soulSpirit.baseStats.speed || 0;
+                let newMaxHp = baseStats.maxHp;
+                
+                if (player.isTransformed) {
+                    // 应用百分比变身加成
+                    if (transformBonus.attackPercent) {
+                        newAttack = Math.floor(baseStats.attack * (1 + transformBonus.attackPercent / 100));
+                    }
+                    if (transformBonus.defensePercent) {
+                        newDefense = Math.floor(baseStats.defense * (1 + transformBonus.defensePercent / 100));
+                    }
+                    if (transformBonus.speedPercent) {
+                        newSpeed = Math.floor(newSpeed * (1 + transformBonus.speedPercent / 100));
+                    }
+                    // 如果有HP百分比加成，增加最大HP并恢复该数值
+                    if (transformBonus.hpPercent) {
+                        const hpBonus = Math.floor(baseStats.maxHp * transformBonus.hpPercent / 100);
+                        newMaxHp = baseStats.maxHp + hpBonus;
+                        player.stats.maxHp = newMaxHp;
+                        player.stats.hp = Math.min(player.stats.hp + hpBonus, newMaxHp);
+                    }
+                    console.log('[TRANSFORM]', player.nickname, '变身为', player.stats.soulSpirit.name, 
+                        '攻击:', baseStats.attack, '->', newAttack,
+                        '防御:', baseStats.defense, '->', newDefense);
+                } else {
+                    // 解除变身，恢复基础属性
+                    player.stats.maxHp = baseStats.maxHp;
+                    if (player.stats.hp > baseStats.maxHp) {
+                        player.stats.hp = baseStats.maxHp;
+                    }
+                    console.log('[TRANSFORM]', player.nickname, '解除变身');
+                }
+                
+                // 更新玩家属性
+                player.stats.attack = newAttack;
+                player.stats.defense = newDefense;
+                player.stats.speed = newSpeed;
+                
+                // 通知自己
+                player.ws.send(JSON.stringify({
+                    type: 'transform_status',
+                    isTransformed: player.isTransformed,
+                    stats: {
+                        attack: newAttack,
+                        defense: newDefense,
+                        speed: newSpeed,
+                        hp: player.stats.hp,
+                        maxHp: player.stats.maxHp
+                    }
+                }));
+                
+                // 广播给所有其他玩家
+                broadcast({
+                    type: 'player_transform',
+                    playerId: id,
+                    isTransformed: player.isTransformed,
+                    spiritId: player.stats.soulSpirit.id
+                }, id);
             }
         }
         
@@ -538,10 +1070,123 @@ wss.on('connection', (ws) => {
         if (data.type === 'dodge_roll') {
             handleDodgeRoll(id, data.angle);
         }
+        
+        // 救援濒死玩家
+        if (data.type === 'rescue_player') {
+            handleRescuePlayer(id, data.dyingPlayerId);
+        }
+        
+        // 请求SOS（濒死玩家点击求救按钮）
+        if (data.type === 'request_sos') {
+            const player = players[id];
+            if (player && player.isDying) {
+                console.log('[SOS] 玩家', player.nickname, '发送求救信号');
+                // 再次广播SOS给所有玩家
+                broadcastAll({
+                    type: 'player_sos',
+                    dyingPlayerId: id,
+                    nickname: player.nickname || 'unknown',
+                    x: player.x,
+                    y: player.y,
+                    killedBy: player.dyingKiller || 'unknown'
+                });
+            }
+        }
+        
+        // 放弃濒死状态（直接死亡）
+        if (data.type === 'give_up_dying') {
+            const player = players[id];
+            if (player && player.isDying) {
+                console.log('[DYING] 玩家', player.nickname, '放弃挣扎');
+                executeRealDeath(id, player.dyingKiller, player.dyingKillerLevel);
+            }
+        }
 
         // 吸收魂骨
         if (data.type === 'absorb_soul_bone') {
             handleAbsorbSoulBone(id, data.boneIndex);
+        }
+        
+        // === 交易系统 ===
+        
+        // 发起交易请求
+        if (data.type === 'trade_request') {
+            handleTradeRequest(id, data.targetPlayerId);
+        }
+        
+        // 响应交易请求
+        if (data.type === 'trade_response') {
+            handleTradeResponse(id, data.fromPlayerId, data.accepted);
+        }
+        
+        // 更新交易内容
+        if (data.type === 'trade_update') {
+            handleTradeUpdate(id, data.offer);
+        }
+        
+        // 确认交易
+        if (data.type === 'trade_confirm') {
+            handleTradeConfirm(id);
+        }
+        
+        // 取消交易
+        if (data.type === 'trade_cancel') {
+            handleTradeCancel(id);
+        }
+        
+        // === 竞技场系统 ===
+        
+        // 获取竞技场战绩
+        if (data.type === 'arena_get_records') {
+            ws.send(JSON.stringify({
+                type: 'arena_records',
+                records: arenaRecords.slice(-20).reverse() // 最近20条，倒序
+            }));
+        }
+        
+        // 创建竞技场房间
+        if (data.type === 'arena_create') {
+            handleArenaCreate(id);
+        }
+        
+        // 邀请玩家进入竞技场
+        if (data.type === 'arena_invite') {
+            handleArenaInvite(id, data.targetPlayerId);
+        }
+        
+        // 响应竞技场邀请
+        if (data.type === 'arena_invite_response') {
+            handleArenaInviteResponse(id, data.roomId, data.accepted);
+        }
+        
+        // 切换队伍
+        if (data.type === 'arena_switch_team') {
+            handleArenaSwitchTeam(id, data.team);
+        }
+        
+        // 开始竞技场战斗
+        if (data.type === 'arena_start') {
+            handleArenaStart(id);
+        }
+        
+        // 离开竞技场
+        if (data.type === 'arena_leave') {
+            handleArenaLeave(id);
+        }
+        
+        // 竞技场内移动
+        if (data.type === 'arena_move') {
+            handleArenaMove(id, data.x, data.y);
+        }
+        
+        // 竞技场内攻击
+        if (data.type === 'arena_attack') {
+            handleArenaAttack(id, data.targetId);
+        }
+        
+        // 竞技场内使用技能
+        if (data.type === 'arena_skill') {
+            handleArenaSkill(id, data.skillId, data.skillIndex, data.angle);
         }
         
         // 使用技能
@@ -568,6 +1213,16 @@ wss.on('connection', (ws) => {
     ========================= */
     ws.on('close', () => {
         console.log("Player left:", id, playerNickname);
+
+        // 取消进行中的交易
+        if (players[id] && players[id].currentTradeId) {
+            cancelTradeById(players[id].currentTradeId, '对方已离线');
+        }
+        
+        // 离开竞技场
+        if (players[id] && players[id].arenaRoomId) {
+            handleArenaLeave(id);
+        }
 
         // 保存玩家数据
         if (playerNickname && players[id]) {
@@ -602,6 +1257,67 @@ function broadcast(data, except) {
             client.send(JSON.stringify(data));
         }
     });
+}
+
+/* =========================
+   区域广播函数（只发给指定范围内的玩家）
+   用于移动、攻击等高频消息，减少网络负载
+========================= */
+const BROADCAST_RANGE = 1500; // 广播范围（像素）
+
+function broadcastInRange(data, x, y, exceptId) {
+    const rangeSquared = BROADCAST_RANGE * BROADCAST_RANGE;
+    
+    for (let pid in players) {
+        if (pid === exceptId) continue;
+        
+        const player = players[pid];
+        if (!player || !player.ws || player.ws.readyState !== WebSocket.OPEN) continue;
+        
+        // 计算距离（使用平方避免开方运算）
+        const dx = player.x - x;
+        const dy = player.y - y;
+        const distSquared = dx * dx + dy * dy;
+        
+        if (distSquared <= rangeSquared) {
+            player.ws.send(JSON.stringify(data));
+        }
+    }
+}
+
+/* =========================
+   广播给所有玩家（包括自己，用于全局消息）
+========================= */
+function broadcastAll(data) {
+    for (let pid in players) {
+        const player = players[pid];
+        if (player && player.ws && player.ws.readyState === WebSocket.OPEN) {
+            player.ws.send(JSON.stringify(data));
+        }
+    }
+}
+
+/* =========================
+   检查指定位置附近是否有玩家
+========================= */
+const MONSTER_ACTIVE_RANGE = 1200; // 怪物激活范围
+
+function hasNearbyPlayers(x, y) {
+    const rangeSquared = MONSTER_ACTIVE_RANGE * MONSTER_ACTIVE_RANGE;
+    
+    for (let pid in players) {
+        const player = players[pid];
+        if (!player || player.isDead || player.isDying) continue;
+        
+        const dx = player.x - x;
+        const dy = player.y - y;
+        const distSquared = dx * dx + dy * dy;
+        
+        if (distSquared <= rangeSquared) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* =========================
@@ -778,11 +1494,34 @@ setInterval(() => {
 
 /* =========================
    怪物 AI 更新（每 100ms）
+   优化：只更新附近有玩家的怪物
 ========================= */
 setInterval(() => {
     try {
     for (let mid in monsters) {
         const monster = monsters[mid];
+
+        // 优化：检查附近是否有玩家，没有则跳过AI更新
+        if (!hasNearbyPlayers(monster.x, monster.y)) {
+            // 没有玩家在附近，重置目标并跳过
+            monster.targetId = null;
+            continue;
+        }
+
+        // 检查眩晕状态 - 如果被眩晕则跳过所有AI行为
+        if (monster.isStunned) {
+            const now = Date.now();
+            if (now >= monster.stunEndTime) {
+                // 眩晕结束
+                monster.isStunned = false;
+                monster.stunEndTime = 0;
+                // 重置前摇状态，防止卡住
+                monster.isWindingUp = false;
+            } else {
+                // 仍在眩晕中，跳过所有AI行为
+                continue;
+            }
+        }
 
         // 寻找最近的玩家
         let nearestPlayer = null;
@@ -792,6 +1531,8 @@ setInterval(() => {
             const player = players[pid];
             // 跳过已死亡或无效的玩家
             if (!player || player.isDead) continue;
+            // 跳过竞技场内的玩家
+            if (player.arenaRoomId) continue;
             const dist = Math.hypot(player.x - monster.x, player.y - monster.y);
             if (dist < minDist) {
                 minDist = dist;
@@ -844,39 +1585,63 @@ setInterval(() => {
                                 if (skill.aoe) {
                                     // AOE技能：发送预警，延迟后检测伤害
                                     const windupTime = 800; // AOE预警时间
+                                    // 保存目标位置（AOE落点固定）
+                                    const targetX = player.x;
+                                    const targetY = player.y;
                                     broadcastAll({
                                         type: 'monster_aoe_windup',
                                         monsterId: mid,
                                         skill: skillWithElement,
-                                        targetX: player.x,
-                                        targetY: player.y,
+                                        targetX: targetX,
+                                        targetY: targetY,
                                         aoeRadius: skill.aoeRadius || 100,
                                         windupTime: windupTime
                                     });
                                     
-                                    // 延迟后检测并造成伤害
+                                    // 延迟后检测并造成伤害（使用固定的目标位置）
                                     setTimeout(() => {
-                                        applyAoeSkillDamage(mid, player.x, player.y, skill);
+                                        applyAoeSkillDamage(mid, targetX, targetY, skill);
                                     }, windupTime);
                                 } else {
-                                    // 远程单体技能：发射弹丸
+                                    // 远程单体技能：先蓄力再发射弹丸
+                                    const chargeTime = 600; // 蓄力时间600ms
                                     const projectileId = `proj_${mid}_${Date.now()}`;
                                     const projectileSpeed = 400; // 弹丸速度
                                     
+                                    // 保存目标位置
+                                    const targetX = player.x;
+                                    const targetY = player.y;
+                                    const startX = monster.x;
+                                    const startY = monster.y;
+                                    
+                                    // 广播蓄力开始
                                     broadcastAll({
-                                        type: 'monster_projectile',
-                                        projectileId: projectileId,
+                                        type: 'monster_charge',
                                         monsterId: mid,
                                         skill: skillWithElement,
-                                        startX: monster.x,
-                                        startY: monster.y,
-                                        targetX: player.x,
-                                        targetY: player.y,
-                                        speed: projectileSpeed
+                                        chargeTime: chargeTime,
+                                        targetX: targetX,
+                                        targetY: targetY
                                     });
                                     
-                                    // 服务器端模拟弹丸飞行和碰撞检测
-                                    simulateProjectile(projectileId, mid, monster.x, monster.y, player.x, player.y, projectileSpeed, skill);
+                                    // 蓄力完成后发射弹丸
+                                    setTimeout(() => {
+                                        if (!monsters[mid]) return; // 怪物可能已死亡
+                                        broadcastAll({
+                                            type: 'monster_projectile',
+                                            projectileId: projectileId,
+                                            monsterId: mid,
+                                            skill: skillWithElement,
+                                            startX: monsters[mid].x, // 使用当前位置
+                                            startY: monsters[mid].y,
+                                            targetX: targetX,
+                                            targetY: targetY,
+                                            speed: projectileSpeed
+                                        });
+                                        
+                                        // 服务器端模拟弹丸飞行和碰撞检测
+                                        simulateProjectile(projectileId, mid, monsters[mid].x, monsters[mid].y, targetX, targetY, projectileSpeed, skill);
+                                    }, chargeTime);
                                 }
                             } else {
                                 // 非攻击技能（buff/heal等）直接生效
@@ -923,18 +1688,21 @@ setInterval(() => {
                                 if (skill.aoe) {
                                     // AOE技能：发送预警，延迟后检测伤害
                                     const windupTime = 800;
+                                    // 保存目标位置（AOE落点固定）
+                                    const targetX = player.x;
+                                    const targetY = player.y;
                                     broadcastAll({
                                         type: 'monster_aoe_windup',
                                         monsterId: mid,
                                         skill: skillWithElement,
-                                        targetX: player.x,
-                                        targetY: player.y,
+                                        targetX: targetX,
+                                        targetY: targetY,
                                         aoeRadius: skill.aoeRadius || 100,
                                         windupTime: windupTime
                                     });
                                     
                                     setTimeout(() => {
-                                        applyAoeSkillDamage(mid, player.x, player.y, skill);
+                                        applyAoeSkillDamage(mid, targetX, targetY, skill);
                                     }, windupTime);
                                 } else if (skill.visual === 'melee' || skill.range <= 60) {
                                     // 近战技能：使用扇形攻击（带前摇）
@@ -960,55 +1728,94 @@ setInterval(() => {
                                         applyMeleeSkillDamage(mid, monster.x, monster.y, attackDir, attackAngle, attackRange, skill);
                                     }, windupTime);
                                 } else {
-                                    // 远程单体技能：发射弹丸
+                                    // 远程单体技能：先蓄力再发射弹丸
+                                    const chargeTime = 500; // 蓄力时间
                                     const projectileId = `proj_${mid}_${Date.now()}`;
                                     const projectileSpeed = 350;
                                     
+                                    // 保存目标位置
+                                    const targetX = player.x;
+                                    const targetY = player.y;
+                                    
+                                    // 广播蓄力开始
                                     broadcastAll({
-                                        type: 'monster_projectile',
-                                        projectileId: projectileId,
+                                        type: 'monster_charge',
                                         monsterId: mid,
                                         skill: skillWithElement,
-                                        startX: monster.x,
-                                        startY: monster.y,
-                                        targetX: player.x,
-                                        targetY: player.y,
-                                        speed: projectileSpeed
+                                        chargeTime: chargeTime,
+                                        targetX: targetX,
+                                        targetY: targetY
                                     });
                                     
-                                    simulateProjectile(projectileId, mid, monster.x, monster.y, player.x, player.y, projectileSpeed, skill);
+                                    // 蓄力完成后发射弹丸
+                                    setTimeout(() => {
+                                        if (!monsters[mid]) return;
+                                        broadcastAll({
+                                            type: 'monster_projectile',
+                                            projectileId: projectileId,
+                                            monsterId: mid,
+                                            skill: skillWithElement,
+                                            startX: monsters[mid].x,
+                                            startY: monsters[mid].y,
+                                            targetX: targetX,
+                                            targetY: targetY,
+                                            speed: projectileSpeed
+                                        });
+                                        
+                                        simulateProjectile(projectileId, mid, monsters[mid].x, monsters[mid].y, targetX, targetY, projectileSpeed, skill);
+                                    }, chargeTime);
                                 }
                             } else if (skill.type === 'control') {
                                 // 控制技能：发射弹丸或AOE
                                 if (skill.aoe) {
                                     const windupTime = 600;
+                                    // 保存目标位置
+                                    const targetX = player.x;
+                                    const targetY = player.y;
                                     broadcastAll({
                                         type: 'monster_aoe_windup',
                                         monsterId: mid,
                                         skill: skillWithElement,
-                                        targetX: player.x,
-                                        targetY: player.y,
+                                        targetX: targetX,
+                                        targetY: targetY,
                                         aoeRadius: skill.aoeRadius || 80,
                                         windupTime: windupTime
                                     });
                                     setTimeout(() => {
-                                        applyAoeControlEffect(mid, player.x, player.y, skill);
+                                        applyAoeControlEffect(mid, targetX, targetY, skill);
                                     }, windupTime);
                                 } else {
-                                    // 单体控制：发射弹丸
+                                    // 单体控制：先蓄力再发射弹丸
+                                    const chargeTime = 500;
                                     const projectileId = `proj_${mid}_${Date.now()}`;
+                                    const targetX = player.x;
+                                    const targetY = player.y;
+                                    
+                                    // 广播蓄力开始
                                     broadcastAll({
-                                        type: 'monster_projectile',
-                                        projectileId: projectileId,
+                                        type: 'monster_charge',
                                         monsterId: mid,
                                         skill: skillWithElement,
-                                        startX: monster.x,
-                                        startY: monster.y,
-                                        targetX: player.x,
-                                        targetY: player.y,
-                                        speed: 300
+                                        chargeTime: chargeTime,
+                                        targetX: targetX,
+                                        targetY: targetY
                                     });
-                                    simulateProjectile(projectileId, mid, monster.x, monster.y, player.x, player.y, 300, skill);
+                                    
+                                    setTimeout(() => {
+                                        if (!monsters[mid]) return;
+                                        broadcastAll({
+                                            type: 'monster_projectile',
+                                            projectileId: projectileId,
+                                            monsterId: mid,
+                                            skill: skillWithElement,
+                                            startX: monsters[mid].x,
+                                            startY: monsters[mid].y,
+                                            targetX: targetX,
+                                            targetY: targetY,
+                                            speed: 300
+                                        });
+                                        simulateProjectile(projectileId, mid, monsters[mid].x, monsters[mid].y, targetX, targetY, 300, skill);
+                                    }, chargeTime);
                                 }
                             } else if (skill.type === 'debuff') {
                                 // 减益技能：直接对目标生效
@@ -1091,6 +1898,9 @@ setInterval(() => {
                         for (let pid in players) {
                             const targetPlayer = players[pid];
                             if (!targetPlayer || targetPlayer.isDead) continue;
+                            
+                            // 竞技场内的玩家不受怪物攻击
+                            if (targetPlayer.arenaRoomId) continue;
                             
                             // 计算玩家相对于魂兽的位置
                             const dx = targetPlayer.x - monster.x;
@@ -1191,26 +2001,42 @@ setInterval(() => {
         }
     }
 
-    // 广播怪物状态（只发送可序列化的数据）
-    const monstersData = {};
-    for (let mid in monsters) {
-        const m = monsters[mid];
-        monstersData[mid] = {
-            x: m.x,
-            y: m.y,
-            hp: m.hp,
-            maxHp: m.maxHp,
-            level: m.level,
-            type: m.type,
-            element: m.element,
-            isBoss: m.isBoss,
-            targetId: m.targetId
-        };
+    // 优化：为每个玩家只发送附近的怪物数据
+    const MONSTER_SYNC_RANGE = 1500; // 怪物同步范围
+    const MONSTER_SYNC_RANGE_SQ = MONSTER_SYNC_RANGE * MONSTER_SYNC_RANGE;
+    
+    for (let pid in players) {
+        const player = players[pid];
+        if (!player || !player.ws || player.ws.readyState !== WebSocket.OPEN) continue;
+        
+        const nearbyMonsters = {};
+        for (let mid in monsters) {
+            const m = monsters[mid];
+            const dx = m.x - player.x;
+            const dy = m.y - player.y;
+            const distSq = dx * dx + dy * dy;
+            
+            if (distSq <= MONSTER_SYNC_RANGE_SQ) {
+                nearbyMonsters[mid] = {
+                    x: m.x,
+                    y: m.y,
+                    hp: m.hp,
+                    maxHp: m.maxHp,
+                    level: m.level,
+                    type: m.type,
+                    element: m.element,
+                    isBoss: m.isBoss,
+                    targetId: m.targetId
+                };
+            }
+        }
+        
+        player.ws.send(JSON.stringify({
+            type: 'monsters_update',
+            monsters: nearbyMonsters
+        }));
     }
-    broadcastAll({
-        type: 'monsters_update',
-        monsters: monstersData
-    });
+    
     // 城镇防御塔系统 - 击杀靠近城镇的魂兽
     const TOWN_CENTER = { x: 0, y: 0 };
     const TOWN_RADIUS = 500;           // 城镇半径
@@ -1362,6 +2188,85 @@ setInterval(() => {
 }, OUT_OF_COMBAT_CONFIG.regenInterval);
 
 /* =========================
+   变身MP消耗系统（每秒扣最大MP的2%）
+========================= */
+setInterval(() => {
+    try {
+        for (let pid in players) {
+            const player = players[pid];
+            if (!player || !player.stats || player.isDead) continue;
+            
+            // 检查是否处于变身状态
+            if (player.isTransformed) {
+                // 每秒扣最大MP的2%（与MP恢复1%形成消耗差）
+                const mpDrain = Math.ceil(player.stats.maxMp * 0.02);
+                player.stats.mp -= mpDrain;
+                
+                // MP耗尽时自动解除变身
+                if (player.stats.mp <= 0) {
+                    player.stats.mp = 0;
+                    player.isTransformed = false;
+                    
+                    // 重新计算基础属性（移除变身加成）
+                    const baseStats = calculatePlayerStats(
+                        player.stats.level,
+                        player.stats.soulSpirit,
+                        player.stats.soulRings,
+                        player.stats.soulBones,
+                        player.stats.training
+                    );
+                    player.stats.attack = baseStats.attack;
+                    player.stats.defense = baseStats.defense;
+                    player.stats.speed = player.stats.soulSpirit?.baseStats?.speed || 0;
+                    player.stats.maxHp = baseStats.maxHp;
+                    if (player.stats.hp > baseStats.maxHp) {
+                        player.stats.hp = baseStats.maxHp;
+                    }
+                    
+                    console.log('[TRANSFORM]', player.nickname, 'MP耗尽，自动解除变身');
+                    
+                    // 通知玩家变身解除
+                    if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+                        player.ws.send(JSON.stringify({
+                            type: 'transform_status',
+                            isTransformed: false,
+                            stats: {
+                                attack: player.stats.attack,
+                                defense: player.stats.defense,
+                                speed: player.stats.speed,
+                                hp: player.stats.hp,
+                                mp: player.stats.mp,
+                                maxHp: player.stats.maxHp
+                            },
+                            reason: 'mp_depleted'
+                        }));
+                    }
+                    
+                    // 广播给其他玩家
+                    broadcast({
+                        type: 'player_transform',
+                        playerId: pid,
+                        isTransformed: false,
+                        spiritId: player.stats.soulSpirit?.id
+                    }, pid);
+                } else {
+                    // 通知客户端MP变化
+                    if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+                        player.ws.send(JSON.stringify({
+                            type: 'transform_mp_drain',
+                            mp: player.stats.mp,
+                            maxMp: player.stats.maxMp
+                        }));
+                    }
+                }
+            }
+        }
+    } catch (e) {
+        console.error('[TRANSFORM_DRAIN] 错误:', e.message);
+    }
+}, 1000); // 每秒执行一次
+
+/* =========================
    翻滚闪避
 ========================= */
 function handleDodgeRoll(playerId, angle) {
@@ -1419,10 +2324,8 @@ function handleAttack(playerId, targetId) {
         return; // 超出攻击范围
     }
 
-    // 计算伤害（基于等级和武魂攻击力）
-    const baseDamage = 10 + player.stats.level * 2;
-    const spiritAttack = player.stats.soulSpirit ? player.stats.soulSpirit.baseStats.attack : 0;
-    const damage = baseDamage + spiritAttack;
+    // 计算伤害（使用玩家当前攻击力，包含变身加成）
+    const damage = player.stats.attack || (10 + player.stats.level * 2);
     
     monster.hp -= damage;
 
@@ -1561,13 +2464,12 @@ function handleAttack(playerId, targetId) {
             }, 180000);
         }
         
-        // 掉落魂骨（5% 概率，Boss 50%概率）
-        const boneDropChance = monster.isBoss ? 0.5 : 0.01;
+        // 掉落魂骨（基于等级：50级以下1%，50-99级10%-40%，Boss 50%）
+        const boneDropChance = calculateBoneDropChance(beastLevel, monster.isBoss);
         if (Math.random() < boneDropChance) {
             const boneId = 'bone_' + Date.now();
             const part = ['head', 'torso', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg'][Math.floor(Math.random() * 6)];
             const boneConfig = getRandomBoneForPart(part);
-            const beastLevel = monster.level || 10;
             
             const bone = {
                 id: boneId,
@@ -1710,49 +2612,88 @@ function handleAbsorbRing(playerId, ringId) {
         return;
     }
     
-    // 计算吸收成功率
-    const successRate = calculateAbsorbSuccessRate(player.stats.level, ring.level);
+    // 计算吸收成功率（包含凝魂丹加成）
+    const pillCount = player.absorbPillCount || 0;
+    const successRate = calculateAbsorbSuccessRate(player.stats.level, ring.level, pillCount);
     const success = Math.random() < successRate;
     
+    // 吸收后清除凝魂丹效果（无论成功失败）
+    player.absorbPillCount = 0;
+    
     if (success) {
-        // 吸收成功
-        player.stats.soulRings.push({
-            level: ring.level,
-            element: ring.element,
-            beastId: ring.beastId,
-            skill: ring.skill || '基础攻击'
-        });
-        
-        // 解锁技能：根据魂环数量解锁对应的技能
-        const ringCount = player.stats.soulRings.length;
+        // 解锁技能：每个魂环解锁该魂兽的一个技能
+        const ringCount = player.stats.soulRings.length + 1; // 加上即将添加的这个
         const beastType = ring.beastId; // 例如：fire_lizard
         
-        // 尝试解锁技能
-        
         let unlockedSkill = null;
+        let skillName = '基础攻击';
         
         // 获取该魂兽的技能列表
         if (BEAST_SKILLS[beastType]) {
             const beastSkills = BEAST_SKILLS[beastType].skills;
-            // 获取技能
             
-            // 解锁第N个技能（ringCount从1开始）
-            if (beastSkills && beastSkills[ringCount - 1]) {
-                const newSkill = {
-                    ...beastSkills[ringCount - 1],
-                    ringIndex: ringCount - 1,
-                    beastType: beastType,
-                    element: ring.element
-                };
-                player.stats.skills.push(newSkill);
-                unlockedSkill = newSkill;
-                // 解锁技能
-            } else {
-                // 技能不存在或索引越界
+            if (beastSkills && beastSkills.length > 0) {
+                // 找出该魂兽已解锁的技能数量
+                const unlockedFromThisBeast = player.stats.skills.filter(s => s.beastType === beastType).length;
+                
+                // 如果该魂兽还有未解锁的技能，解锁下一个
+                if (unlockedFromThisBeast < beastSkills.length) {
+                    const newSkill = {
+                        ...beastSkills[unlockedFromThisBeast],
+                        ringIndex: ringCount - 1,
+                        ringLevel: ring.level, // 保存魂环等级用于伤害计算
+                        beastType: beastType,
+                        element: ring.element
+                    };
+                    player.stats.skills.push(newSkill);
+                    unlockedSkill = newSkill;
+                    skillName = newSkill.name;
+                } else {
+                    // 该魂兽的技能已全部解锁，随机选一个作为强化版
+                    const randomSkill = beastSkills[Math.floor(Math.random() * beastSkills.length)];
+                    const enhancedSkill = {
+                        ...randomSkill,
+                        id: randomSkill.id + '_' + ringCount,
+                        name: randomSkill.name + '·强',
+                        damage: randomSkill.damage ? Math.floor(randomSkill.damage * 1.3) : undefined,
+                        ringIndex: ringCount - 1,
+                        ringLevel: ring.level,
+                        beastType: beastType,
+                        element: ring.element
+                    };
+                    player.stats.skills.push(enhancedSkill);
+                    unlockedSkill = enhancedSkill;
+                    skillName = enhancedSkill.name;
+                }
             }
         } else {
-            // 未找到技能配置
+            // 未找到技能配置，给一个通用技能
+            const genericSkill = {
+                id: 'soul_strike_' + ringCount,
+                name: '魂力冲击',
+                type: 'attack',
+                damage: 20 + ringCount * 5,
+                range: 60,
+                cooldown: 3000,
+                visual: 'projectile',
+                ringIndex: ringCount - 1,
+                ringLevel: ring.level,
+                beastType: beastType,
+                element: ring.element,
+                description: '释放魂力攻击敌人'
+            };
+            player.stats.skills.push(genericSkill);
+            unlockedSkill = genericSkill;
+            skillName = genericSkill.name;
         }
+        
+        // 吸收成功，保存魂环信息（包含技能名称）
+        player.stats.soulRings.push({
+            level: ring.level,
+            element: ring.element,
+            beastId: ring.beastId,
+            skillName: skillName // 保存技能名称用于显示
+        });
         
         // 吸收成功后立即升1级（突破瓶颈）
         const oldLevel = player.stats.level;
@@ -1800,6 +2741,13 @@ function handleAbsorbRing(playerId, ringId) {
         player.stats.level = penalty.newLevel;
         player.stats.hp = Math.floor(player.stats.maxHp * penalty.hpPercent);
         
+        // 重置经验值为0，并重新计算升级所需经验
+        player.stats.exp = 0;
+        player.stats.maxExp = calculateExpRequired(penalty.newLevel);
+        
+        // 清除吸收丹药效果
+        player.absorbPillCount = 0;
+        
         // 6. 删除魂环并通知所有玩家
         delete dropItems[ringId];
         broadcastAll({
@@ -1813,6 +2761,8 @@ function handleAbsorbRing(playerId, ringId) {
             penalty: true,
             newLevel: penalty.newLevel,
             hp: player.stats.hp,
+            exp: player.stats.exp,
+            maxExp: player.stats.maxExp,
             message: `吸收失败！等级降至 ${penalty.newLevel}`
         }));
     }
@@ -1948,11 +2898,14 @@ function handleShopBuy(playerId, itemId) {
         // 扣除金币
         player.inventory.gold -= bonePrice;
         
-        // 添加到玩家背包
+        // 添加到玩家背包（保存完整信息）
         player.inventory.soulBones.push({
             part: soulBone.part,
-            skill: soulBone.skill,
-            level: soulBone.level
+            boneType: soulBone.boneType,
+            boneName: soulBone.boneName,
+            rarity: soulBone.rarity || 'common',
+            passive: soulBone.passive,
+            level: soulBone.level || 10
         });
         
         // 通知玩家
@@ -2019,6 +2972,27 @@ function handleShopBuy(playerId, itemId) {
     } else if (itemId === 'expand_mana_potion') {
         // 扩充回蓝药上限
         player.inventory.potionLimits.mana += POTION_LIMITS.mana.expandAmount;
+    } else if (itemId === 'absorb_pill') {
+        // 购买凝魂丹
+        player.absorbPillCount = (player.absorbPillCount || 0) + 1;
+        const pillBonus = calculateAbsorbPillBonus(player.absorbPillCount);
+        
+        // 扣除金币
+        player.inventory.gold -= item.price;
+        
+        // 通知玩家
+        player.ws.send(JSON.stringify({
+            type: 'shop_result',
+            success: true,
+            action: 'buy',
+            itemName: item.name,
+            price: item.price,
+            inventory: player.inventory,
+            absorbPillCount: player.absorbPillCount,
+            absorbBonus: Math.round(pillBonus * 100),
+            message: `服用凝魂丹，当前吸收成功率+${Math.round(pillBonus * 100)}%`
+        }));
+        return;
     }
     
     // 扣除金币
@@ -2379,8 +3353,15 @@ function simulatePlayerProjectile(projectileId, playerId, startX, startY, target
                             targetId: mid,
                             damage: actualDamage,
                             hitX: currentX,
-                            hitY: currentY
+                            hitY: currentY,
+                            monsterHp: monster.hp,
+                            monsterMaxHp: monster.maxHp
                         });
+                        
+                        // 检查怪物是否死亡
+                        if (monster.hp <= 0) {
+                            handleMonsterDeath(playerId, mid);
+                        }
                         
                         // 弹丸命中
                         return;
@@ -2809,6 +3790,1094 @@ function applyMonsterSkillEffect(monsterId, targetPlayerId, skill) {
 }
 
 /* =========================
+   交易系统
+========================= */
+
+// 存储进行中的交易
+const activeTrades = {}; // { tradeId: { player1Id, player2Id, offer1, offer2, confirmed1, confirmed2 } }
+const pendingTradeRequests = {}; // { targetPlayerId: { fromPlayerId, timestamp } }
+
+// 发起交易请求
+function handleTradeRequest(fromPlayerId, targetPlayerId) {
+    const fromPlayer = players[fromPlayerId];
+    const targetPlayer = players[targetPlayerId];
+    
+    if (!fromPlayer || !targetPlayer) {
+        if (fromPlayer) {
+            fromPlayer.ws.send(JSON.stringify({
+                type: 'trade_error',
+                message: '目标玩家不存在'
+            }));
+        }
+        return;
+    }
+    
+    // 检查距离
+    const dx = fromPlayer.x - targetPlayer.x;
+    const dy = fromPlayer.y - targetPlayer.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    
+    if (dist > 150) {
+        fromPlayer.ws.send(JSON.stringify({
+            type: 'trade_error',
+            message: '距离太远，无法交易'
+        }));
+        return;
+    }
+    
+    // 检查是否已经在交易中
+    if (fromPlayer.currentTradeId || targetPlayer.currentTradeId) {
+        fromPlayer.ws.send(JSON.stringify({
+            type: 'trade_error',
+            message: '对方正在交易中'
+        }));
+        return;
+    }
+    
+    // 存储待处理的交易请求
+    pendingTradeRequests[targetPlayerId] = {
+        fromPlayerId: fromPlayerId,
+        timestamp: Date.now()
+    };
+    
+    // 发送交易请求给目标玩家
+    targetPlayer.ws.send(JSON.stringify({
+        type: 'trade_request',
+        fromPlayerId: fromPlayerId,
+        fromNickname: fromPlayer.nickname || '玩家'
+    }));
+    
+    console.log('[TRADE] 交易请求:', fromPlayer.nickname, '->', targetPlayer.nickname);
+    
+    // 15秒后自动取消请求
+    setTimeout(() => {
+        if (pendingTradeRequests[targetPlayerId] && 
+            pendingTradeRequests[targetPlayerId].fromPlayerId === fromPlayerId) {
+            delete pendingTradeRequests[targetPlayerId];
+            
+            if (players[fromPlayerId]) {
+                players[fromPlayerId].ws.send(JSON.stringify({
+                    type: 'trade_timeout'
+                }));
+            }
+        }
+    }, 15000);
+}
+
+// 响应交易请求
+function handleTradeResponse(responderId, fromPlayerId, accepted) {
+    const request = pendingTradeRequests[responderId];
+    
+    if (!request || request.fromPlayerId !== fromPlayerId) {
+        return; // 请求不存在或不匹配
+    }
+    
+    delete pendingTradeRequests[responderId];
+    
+    const fromPlayer = players[fromPlayerId];
+    const responder = players[responderId];
+    
+    if (!fromPlayer || !responder) return;
+    
+    if (!accepted) {
+        // 拒绝交易
+        fromPlayer.ws.send(JSON.stringify({
+            type: 'trade_rejected',
+            targetNickname: responder.nickname || '玩家'
+        }));
+        console.log('[TRADE] 交易被拒绝:', responder.nickname);
+        return;
+    }
+    
+    // 接受交易，创建交易会话
+    const tradeId = `trade_${Date.now()}_${fromPlayerId}_${responderId}`;
+    
+    activeTrades[tradeId] = {
+        player1Id: fromPlayerId,
+        player2Id: responderId,
+        offer1: { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] },
+        offer2: { gold: 0, meat: 0, healthPotion: 0, manaPotion: 0, soulBones: [] },
+        confirmed1: false,
+        confirmed2: false
+    };
+    
+    fromPlayer.currentTradeId = tradeId;
+    responder.currentTradeId = tradeId;
+    
+    // 通知双方交易开始
+    fromPlayer.ws.send(JSON.stringify({
+        type: 'trade_start',
+        targetPlayerId: responderId,
+        targetNickname: responder.nickname || '玩家'
+    }));
+    
+    responder.ws.send(JSON.stringify({
+        type: 'trade_start',
+        targetPlayerId: fromPlayerId,
+        targetNickname: fromPlayer.nickname || '玩家'
+    }));
+    
+    console.log('[TRADE] 交易开始:', fromPlayer.nickname, '<->', responder.nickname);
+}
+
+// 更新交易内容
+function handleTradeUpdate(playerId, offer) {
+    const player = players[playerId];
+    if (!player || !player.currentTradeId) return;
+    
+    const trade = activeTrades[player.currentTradeId];
+    if (!trade) return;
+    
+    // 验证物品数量
+    const inventory = player.inventory;
+    
+    if (offer.gold > inventory.gold) offer.gold = inventory.gold;
+    if (offer.meat > inventory.meat) offer.meat = inventory.meat;
+    if (offer.healthPotion > (inventory.potions?.health || 0)) {
+        offer.healthPotion = inventory.potions?.health || 0;
+    }
+    if (offer.manaPotion > (inventory.potions?.mana || 0)) {
+        offer.manaPotion = inventory.potions?.mana || 0;
+    }
+    
+    // 验证魂骨
+    if (offer.soulBones && offer.soulBones.length > 0) {
+        offer.soulBones = offer.soulBones.filter(b => {
+            return b.index >= 0 && b.index < (inventory.soulBones?.length || 0);
+        });
+    }
+    
+    // 更新交易内容
+    if (playerId === trade.player1Id) {
+        trade.offer1 = offer;
+        trade.confirmed1 = false;
+        trade.confirmed2 = false;
+    } else {
+        trade.offer2 = offer;
+        trade.confirmed1 = false;
+        trade.confirmed2 = false;
+    }
+    
+    // 通知对方
+    const otherId = playerId === trade.player1Id ? trade.player2Id : trade.player1Id;
+    const otherPlayer = players[otherId];
+    
+    if (otherPlayer) {
+        otherPlayer.ws.send(JSON.stringify({
+            type: 'trade_update',
+            offer: offer
+        }));
+    }
+}
+
+// 确认交易
+function handleTradeConfirm(playerId) {
+    const player = players[playerId];
+    if (!player || !player.currentTradeId) return;
+    
+    const trade = activeTrades[player.currentTradeId];
+    if (!trade) return;
+    
+    // 设置确认状态
+    if (playerId === trade.player1Id) {
+        trade.confirmed1 = true;
+    } else {
+        trade.confirmed2 = true;
+    }
+    
+    const player1 = players[trade.player1Id];
+    const player2 = players[trade.player2Id];
+    
+    // 通知双方确认状态
+    if (player1) {
+        player1.ws.send(JSON.stringify({
+            type: 'trade_confirm_status',
+            myConfirmed: trade.confirmed1,
+            theirConfirmed: trade.confirmed2
+        }));
+    }
+    
+    if (player2) {
+        player2.ws.send(JSON.stringify({
+            type: 'trade_confirm_status',
+            myConfirmed: trade.confirmed2,
+            theirConfirmed: trade.confirmed1
+        }));
+    }
+    
+    // 如果双方都确认，执行交易
+    if (trade.confirmed1 && trade.confirmed2) {
+        executeTrade(player.currentTradeId);
+    }
+}
+
+// 执行交易
+function executeTrade(tradeId) {
+    const trade = activeTrades[tradeId];
+    if (!trade) return;
+    
+    const player1 = players[trade.player1Id];
+    const player2 = players[trade.player2Id];
+    
+    if (!player1 || !player2) {
+        cancelTradeById(tradeId, '对方已离线');
+        return;
+    }
+    
+    const inv1 = player1.inventory;
+    const inv2 = player2.inventory;
+    const offer1 = trade.offer1;
+    const offer2 = trade.offer2;
+    
+    // 最终验证物品数量
+    if (offer1.gold > inv1.gold || offer2.gold > inv2.gold ||
+        offer1.meat > inv1.meat || offer2.meat > inv2.meat ||
+        offer1.healthPotion > (inv1.potions?.health || 0) ||
+        offer2.healthPotion > (inv2.potions?.health || 0) ||
+        offer1.manaPotion > (inv1.potions?.mana || 0) ||
+        offer2.manaPotion > (inv2.potions?.mana || 0)) {
+        cancelTradeById(tradeId, '物品数量不足');
+        return;
+    }
+    
+    // 执行物品转移
+    // 玩家1 -> 玩家2
+    inv1.gold -= offer1.gold;
+    inv2.gold += offer1.gold;
+    
+    inv1.meat -= offer1.meat;
+    inv2.meat += offer1.meat;
+    
+    if (!inv1.potions) inv1.potions = { health: 0, mana: 0 };
+    if (!inv2.potions) inv2.potions = { health: 0, mana: 0 };
+    
+    inv1.potions.health -= offer1.healthPotion;
+    inv2.potions.health += offer1.healthPotion;
+    
+    inv1.potions.mana -= offer1.manaPotion;
+    inv2.potions.mana += offer1.manaPotion;
+    
+    // 玩家2 -> 玩家1
+    inv2.gold -= offer2.gold;
+    inv1.gold += offer2.gold;
+    
+    inv2.meat -= offer2.meat;
+    inv1.meat += offer2.meat;
+    
+    inv2.potions.health -= offer2.healthPotion;
+    inv1.potions.health += offer2.healthPotion;
+    
+    inv2.potions.mana -= offer2.manaPotion;
+    inv1.potions.mana += offer2.manaPotion;
+    
+    // 魂骨转移（从高索引开始删除，避免索引错乱）
+    if (offer1.soulBones && offer1.soulBones.length > 0) {
+        const sortedBones = [...offer1.soulBones].sort((a, b) => b.index - a.index);
+        for (const boneInfo of sortedBones) {
+            if (boneInfo.index < inv1.soulBones.length) {
+                const bone = inv1.soulBones.splice(boneInfo.index, 1)[0];
+                if (!inv2.soulBones) inv2.soulBones = [];
+                inv2.soulBones.push(bone);
+            }
+        }
+    }
+    
+    if (offer2.soulBones && offer2.soulBones.length > 0) {
+        const sortedBones = [...offer2.soulBones].sort((a, b) => b.index - a.index);
+        for (const boneInfo of sortedBones) {
+            if (boneInfo.index < inv2.soulBones.length) {
+                const bone = inv2.soulBones.splice(boneInfo.index, 1)[0];
+                if (!inv1.soulBones) inv1.soulBones = [];
+                inv1.soulBones.push(bone);
+            }
+        }
+    }
+    
+    // 清理交易状态
+    delete player1.currentTradeId;
+    delete player2.currentTradeId;
+    delete activeTrades[tradeId];
+    
+    // 通知双方交易完成
+    player1.ws.send(JSON.stringify({
+        type: 'trade_complete',
+        inventory: inv1
+    }));
+    
+    player2.ws.send(JSON.stringify({
+        type: 'trade_complete',
+        inventory: inv2
+    }));
+    
+    console.log('[TRADE] 交易完成:', player1.nickname, '<->', player2.nickname);
+}
+
+// 取消交易
+function handleTradeCancel(playerId) {
+    const player = players[playerId];
+    if (!player || !player.currentTradeId) return;
+    
+    cancelTradeById(player.currentTradeId, '对方取消了交易');
+}
+
+// 通过ID取消交易
+function cancelTradeById(tradeId, reason) {
+    const trade = activeTrades[tradeId];
+    if (!trade) return;
+    
+    const player1 = players[trade.player1Id];
+    const player2 = players[trade.player2Id];
+    
+    if (player1) {
+        delete player1.currentTradeId;
+        player1.ws.send(JSON.stringify({
+            type: 'trade_cancelled',
+            reason: reason
+        }));
+    }
+    
+    if (player2) {
+        delete player2.currentTradeId;
+        player2.ws.send(JSON.stringify({
+            type: 'trade_cancelled',
+            reason: reason
+        }));
+    }
+    
+    delete activeTrades[tradeId];
+    console.log('[TRADE] 交易取消:', reason);
+}
+
+/* =========================
+   竞技场系统
+========================= */
+
+// 创建竞技场房间
+function handleArenaCreate(playerId) {
+    const player = players[playerId];
+    if (!player) return;
+    
+    // 检查是否已在竞技场
+    if (player.arenaRoomId) {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '你已经在竞技场中'
+        }));
+        return;
+    }
+    
+    // 创建房间
+    const roomId = 'arena_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+    arenaRooms[roomId] = {
+        id: roomId,
+        hostId: playerId,
+        redTeam: [playerId],
+        blueTeam: [],
+        state: 'waiting',
+        invites: {},
+        arenaPlayers: {} // 竞技场内玩家状态
+    };
+    
+    // 保存玩家原始位置
+    player.originalPosition = { x: player.x, y: player.y };
+    player.arenaRoomId = roomId;
+    
+    // 初始化竞技场内玩家状态
+    arenaRooms[roomId].arenaPlayers[playerId] = {
+        x: ARENA_MAP.redSpawn.x,
+        y: ARENA_MAP.redSpawn.y,
+        hp: player.stats.hp,
+        maxHp: player.stats.maxHp,
+        team: 'red'
+    };
+    
+    // 获取在线玩家列表（排除自己和已在竞技场的玩家）
+    const onlinePlayers = [];
+    for (let pid in players) {
+        if (pid !== playerId && !players[pid].arenaRoomId) {
+            onlinePlayers.push({
+                id: pid,
+                nickname: players[pid].nickname,
+                level: players[pid].stats.level
+            });
+        }
+    }
+    
+    player.ws.send(JSON.stringify({
+        type: 'arena_created',
+        roomId: roomId,
+        team: 'red',
+        arenaMap: ARENA_MAP,
+        onlinePlayers: onlinePlayers,
+        redTeam: [{ id: playerId, nickname: player.nickname, level: player.stats.level }],
+        blueTeam: []
+    }));
+    
+    console.log('[ARENA] 房间创建:', roomId, '房主:', player.nickname);
+}
+
+// 邀请玩家
+function handleArenaInvite(playerId, targetPlayerId) {
+    const player = players[playerId];
+    const target = players[targetPlayerId];
+    
+    if (!player || !target) return;
+    
+    const roomId = player.arenaRoomId;
+    const room = arenaRooms[roomId];
+    
+    if (!room || room.hostId !== playerId) {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '只有房主可以邀请玩家'
+        }));
+        return;
+    }
+    
+    if (room.state !== 'waiting') {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '战斗已开始，无法邀请'
+        }));
+        return;
+    }
+    
+    if (target.arenaRoomId) {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '该玩家已在竞技场中'
+        }));
+        return;
+    }
+    
+    // 记录邀请
+    room.invites[targetPlayerId] = Date.now();
+    
+    // 发送邀请给目标玩家
+    target.ws.send(JSON.stringify({
+        type: 'arena_invite',
+        roomId: roomId,
+        hostName: player.nickname,
+        hostLevel: player.stats.level
+    }));
+    
+    player.ws.send(JSON.stringify({
+        type: 'arena_invite_sent',
+        targetName: target.nickname
+    }));
+    
+    console.log('[ARENA] 邀请发送:', player.nickname, '->', target.nickname);
+}
+
+// 响应邀请
+function handleArenaInviteResponse(playerId, roomId, accepted) {
+    const player = players[playerId];
+    if (!player) return;
+    
+    const room = arenaRooms[roomId];
+    if (!room) {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '房间已不存在'
+        }));
+        return;
+    }
+    
+    if (!accepted) {
+        // 通知房主
+        const host = players[room.hostId];
+        if (host) {
+            host.ws.send(JSON.stringify({
+                type: 'arena_invite_declined',
+                playerName: player.nickname
+            }));
+        }
+        return;
+    }
+    
+    // 检查是否已在竞技场
+    if (player.arenaRoomId) {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '你已经在竞技场中'
+        }));
+        return;
+    }
+    
+    // 加入房间（默认加入蓝队）
+    player.originalPosition = { x: player.x, y: player.y };
+    player.arenaRoomId = roomId;
+    room.blueTeam.push(playerId);
+    
+    // 初始化竞技场内玩家状态
+    room.arenaPlayers[playerId] = {
+        x: ARENA_MAP.blueSpawn.x,
+        y: ARENA_MAP.blueSpawn.y,
+        hp: player.stats.hp,
+        maxHp: player.stats.maxHp,
+        team: 'blue'
+    };
+    
+    // 构建队伍信息
+    const redTeamInfo = room.redTeam.map(pid => ({
+        id: pid,
+        nickname: players[pid]?.nickname || 'unknown',
+        level: players[pid]?.stats?.level || 1
+    }));
+    const blueTeamInfo = room.blueTeam.map(pid => ({
+        id: pid,
+        nickname: players[pid]?.nickname || 'unknown',
+        level: players[pid]?.stats?.level || 1
+    }));
+    
+    // 获取在线玩家列表
+    const onlinePlayers = [];
+    for (let pid in players) {
+        if (!players[pid].arenaRoomId) {
+            onlinePlayers.push({
+                id: pid,
+                nickname: players[pid].nickname,
+                level: players[pid].stats.level
+            });
+        }
+    }
+    
+    // 通知新玩家
+    player.ws.send(JSON.stringify({
+        type: 'arena_joined',
+        roomId: roomId,
+        team: 'blue',
+        arenaMap: ARENA_MAP,
+        onlinePlayers: onlinePlayers,
+        redTeam: redTeamInfo,
+        blueTeam: blueTeamInfo,
+        isHost: false
+    }));
+    
+    // 通知房间内所有玩家
+    broadcastToArenaRoom(roomId, {
+        type: 'arena_player_joined',
+        playerId: playerId,
+        playerName: player.nickname,
+        playerLevel: player.stats.level,
+        team: 'blue',
+        redTeam: redTeamInfo,
+        blueTeam: blueTeamInfo
+    }, playerId);
+    
+    console.log('[ARENA] 玩家加入:', player.nickname, '-> 房间', roomId);
+}
+
+// 切换队伍
+function handleArenaSwitchTeam(playerId, newTeam) {
+    const player = players[playerId];
+    if (!player || !player.arenaRoomId) return;
+    
+    const room = arenaRooms[player.arenaRoomId];
+    if (!room || room.state !== 'waiting') return;
+    
+    const arenaPlayer = room.arenaPlayers[playerId];
+    if (!arenaPlayer || arenaPlayer.team === newTeam) return;
+    
+    // 从原队伍移除
+    if (arenaPlayer.team === 'red') {
+        room.redTeam = room.redTeam.filter(id => id !== playerId);
+    } else {
+        room.blueTeam = room.blueTeam.filter(id => id !== playerId);
+    }
+    
+    // 加入新队伍
+    if (newTeam === 'red') {
+        room.redTeam.push(playerId);
+        arenaPlayer.x = ARENA_MAP.redSpawn.x;
+        arenaPlayer.y = ARENA_MAP.redSpawn.y;
+    } else {
+        room.blueTeam.push(playerId);
+        arenaPlayer.x = ARENA_MAP.blueSpawn.x;
+        arenaPlayer.y = ARENA_MAP.blueSpawn.y;
+    }
+    arenaPlayer.team = newTeam;
+    
+    // 构建队伍信息
+    const redTeamInfo = room.redTeam.map(pid => ({
+        id: pid,
+        nickname: players[pid]?.nickname || 'unknown',
+        level: players[pid]?.stats?.level || 1
+    }));
+    const blueTeamInfo = room.blueTeam.map(pid => ({
+        id: pid,
+        nickname: players[pid]?.nickname || 'unknown',
+        level: players[pid]?.stats?.level || 1
+    }));
+    
+    // 通知房间内所有玩家
+    broadcastToArenaRoom(player.arenaRoomId, {
+        type: 'arena_team_changed',
+        playerId: playerId,
+        playerName: player.nickname,
+        newTeam: newTeam,
+        redTeam: redTeamInfo,
+        blueTeam: blueTeamInfo
+    });
+    
+    console.log('[ARENA] 切换队伍:', player.nickname, '->', newTeam);
+}
+
+// 开始战斗
+function handleArenaStart(playerId) {
+    const player = players[playerId];
+    if (!player || !player.arenaRoomId) return;
+    
+    const room = arenaRooms[player.arenaRoomId];
+    if (!room || room.hostId !== playerId) {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '只有房主可以开始战斗'
+        }));
+        return;
+    }
+    
+    if (room.redTeam.length === 0 || room.blueTeam.length === 0) {
+        player.ws.send(JSON.stringify({
+            type: 'arena_error',
+            message: '两队都需要有玩家才能开始'
+        }));
+        return;
+    }
+    
+    room.state = 'fighting';
+    
+    // 重置所有玩家状态
+    // 红队玩家
+    for (let i = 0; i < room.redTeam.length; i++) {
+        const pid = room.redTeam[i];
+        const p = players[pid];
+        if (p && room.arenaPlayers[pid]) {
+            room.arenaPlayers[pid].hp = p.stats.maxHp;
+            room.arenaPlayers[pid].maxHp = p.stats.maxHp;
+            // 设置出生点（红队左侧，分散排列）
+            room.arenaPlayers[pid].x = ARENA_MAP.redSpawn.x;
+            room.arenaPlayers[pid].y = ARENA_MAP.redSpawn.y + (i - room.redTeam.length / 2) * 100;
+            room.arenaPlayers[pid].team = 'red';
+        }
+    }
+    
+    // 蓝队玩家
+    for (let i = 0; i < room.blueTeam.length; i++) {
+        const pid = room.blueTeam[i];
+        const p = players[pid];
+        if (p && room.arenaPlayers[pid]) {
+            room.arenaPlayers[pid].hp = p.stats.maxHp;
+            room.arenaPlayers[pid].maxHp = p.stats.maxHp;
+            // 设置出生点（蓝队右侧，分散排列）
+            room.arenaPlayers[pid].x = ARENA_MAP.blueSpawn.x;
+            room.arenaPlayers[pid].y = ARENA_MAP.blueSpawn.y + (i - room.blueTeam.length / 2) * 100;
+            room.arenaPlayers[pid].team = 'blue';
+        }
+    }
+    
+    // 通知所有玩家战斗开始
+    broadcastToArenaRoom(player.arenaRoomId, {
+        type: 'arena_fight_start',
+        arenaPlayers: room.arenaPlayers
+    });
+    
+    console.log('[ARENA] 战斗开始:', player.arenaRoomId, '红队:', room.redTeam.length, '蓝队:', room.blueTeam.length);
+}
+
+// 离开竞技场
+function handleArenaLeave(playerId) {
+    const player = players[playerId];
+    if (!player || !player.arenaRoomId) return;
+    
+    const roomId = player.arenaRoomId;
+    const room = arenaRooms[roomId];
+    
+    if (!room) {
+        delete player.arenaRoomId;
+        return;
+    }
+    
+    // 从队伍中移除
+    room.redTeam = room.redTeam.filter(id => id !== playerId);
+    room.blueTeam = room.blueTeam.filter(id => id !== playerId);
+    delete room.arenaPlayers[playerId];
+    
+    // 恢复原始位置
+    if (player.originalPosition) {
+        player.x = player.originalPosition.x;
+        player.y = player.originalPosition.y;
+        delete player.originalPosition;
+    }
+    delete player.arenaRoomId;
+    
+    // 通知玩家离开
+    player.ws.send(JSON.stringify({
+        type: 'arena_left'
+    }));
+    
+    // 如果房间空了，删除房间
+    if (room.redTeam.length === 0 && room.blueTeam.length === 0) {
+        delete arenaRooms[roomId];
+        console.log('[ARENA] 房间解散:', roomId);
+        return;
+    }
+    
+    // 如果房主离开，转移房主
+    if (room.hostId === playerId) {
+        room.hostId = room.redTeam[0] || room.blueTeam[0];
+        const newHost = players[room.hostId];
+        if (newHost) {
+            newHost.ws.send(JSON.stringify({
+                type: 'arena_host_changed',
+                isHost: true
+            }));
+        }
+    }
+    
+    // 构建队伍信息
+    const redTeamInfo = room.redTeam.map(pid => ({
+        id: pid,
+        nickname: players[pid]?.nickname || 'unknown',
+        level: players[pid]?.stats?.level || 1
+    }));
+    const blueTeamInfo = room.blueTeam.map(pid => ({
+        id: pid,
+        nickname: players[pid]?.nickname || 'unknown',
+        level: players[pid]?.stats?.level || 1
+    }));
+    
+    // 通知房间内其他玩家
+    broadcastToArenaRoom(roomId, {
+        type: 'arena_player_left',
+        playerId: playerId,
+        playerName: player.nickname,
+        redTeam: redTeamInfo,
+        blueTeam: blueTeamInfo,
+        newHostId: room.hostId
+    });
+    
+    console.log('[ARENA] 玩家离开:', player.nickname);
+}
+
+// 竞技场内移动
+function handleArenaMove(playerId, x, y) {
+    const player = players[playerId];
+    if (!player || !player.arenaRoomId) return;
+    
+    const room = arenaRooms[player.arenaRoomId];
+    if (!room || room.state !== 'fighting') return;
+    
+    const arenaPlayer = room.arenaPlayers[playerId];
+    if (!arenaPlayer || arenaPlayer.hp <= 0) return;
+    
+    // 限制在竞技场范围内（考虑Y轴偏移）
+    const offsetY = ARENA_MAP.offsetY || 0;
+    arenaPlayer.x = Math.max(0, Math.min(ARENA_MAP.width, x));
+    arenaPlayer.y = Math.max(offsetY, Math.min(ARENA_MAP.height + offsetY, y));
+    
+    // 同时更新玩家主位置（用于攻击距离计算）
+    player.x = arenaPlayer.x;
+    player.y = arenaPlayer.y;
+    
+    // 广播移动
+    broadcastToArenaRoom(player.arenaRoomId, {
+        type: 'arena_player_move',
+        playerId: playerId,
+        x: arenaPlayer.x,
+        y: arenaPlayer.y
+    }, playerId);
+}
+
+// 竞技场内攻击
+function handleArenaAttack(playerId, targetId) {
+    const player = players[playerId];
+    if (!player || !player.arenaRoomId) return;
+    
+    const room = arenaRooms[player.arenaRoomId];
+    if (!room || room.state !== 'fighting') return;
+    
+    const attacker = room.arenaPlayers[playerId];
+    const target = room.arenaPlayers[targetId];
+    
+    if (!attacker || !target || attacker.hp <= 0 || target.hp <= 0) return;
+    if (attacker.team === target.team) return; // 不能攻击队友
+    
+    // 计算距离（使用arenaPlayers中的位置）
+    const dx = attacker.x - target.x;
+    const dy = attacker.y - target.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    
+    const attackRange = player.stats.soulSpirit?.attackRange || 50;
+    if (dist > attackRange + 50) {
+        console.log('[ARENA] 攻击距离过远:', dist, '范围:', attackRange + 50);
+        return;
+    }
+    
+    // 计算伤害
+    const attackerStats = players[playerId].stats;
+    const targetPlayer = players[targetId];
+    const targetStats = targetPlayer ? targetPlayer.stats : { defense: 0 };
+    
+    let damage = attackerStats.attack || 10;
+    const defense = targetStats.defense || 0;
+    damage = Math.max(1, damage - defense);
+    
+    // 应用伤害
+    target.hp -= damage;
+    
+    console.log('[ARENA] 攻击:', player.nickname, '->', targetPlayer?.nickname, '伤害:', damage, '剩余HP:', target.hp);
+    
+    // 广播攻击
+    broadcastToArenaRoom(player.arenaRoomId, {
+        type: 'arena_attack',
+        attackerId: playerId,
+        targetId: targetId,
+        damage: damage,
+        targetHp: target.hp
+    });
+    
+    // 检查是否击败
+    if (target.hp <= 0) {
+        handleArenaPlayerDefeated(player.arenaRoomId, targetId, playerId);
+    }
+}
+
+// 竞技场内使用技能
+function handleArenaSkill(playerId, skillId, skillIndex, angle) {
+    const player = players[playerId];
+    if (!player || !player.arenaRoomId) return;
+    
+    const room = arenaRooms[player.arenaRoomId];
+    if (!room || room.state !== 'fighting') return;
+    
+    const arenaPlayer = room.arenaPlayers[playerId];
+    if (!arenaPlayer || arenaPlayer.hp <= 0) return;
+    
+    // 获取技能
+    const skill = player.stats.skills[skillIndex];
+    if (!skill) return;
+    
+    // 检查MP
+    const SKILL_SLOT_MP_COSTS = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+    const mpCost = SKILL_SLOT_MP_COSTS[skillIndex] || 20;
+    if (player.stats.mp < mpCost) return;
+    
+    player.stats.mp -= mpCost;
+    
+    // 计算技能伤害
+    const baseDamage = skill.damage || 30;
+    const attackBonus = player.stats.attack || 10;
+    const skillDamage = baseDamage + Math.floor(attackBonus * 0.5);
+    
+    // 技能范围（远程技能范围更大）
+    const skillRange = skill.range || 100;
+    const isProjectile = skill.visual === 'projectile' || skillRange > 100;
+    
+    const hitTargets = [];
+    
+    // 如果是弹丸技能，检查弹丸路径上的敌人
+    if (isProjectile && angle !== undefined) {
+        const projectileRange = skillRange * 3; // 弹丸飞行距离
+        const projectileWidth = 40; // 弹丸宽度（命中判定）
+        
+        for (let pid in room.arenaPlayers) {
+            if (pid === playerId) continue;
+            const target = room.arenaPlayers[pid];
+            if (target.team === arenaPlayer.team || target.hp <= 0) continue;
+            
+            // 计算目标是否在弹丸路径上
+            const dx = target.x - arenaPlayer.x;
+            const dy = target.y - arenaPlayer.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            
+            if (dist > projectileRange) continue;
+            
+            // 计算目标相对于弹丸方向的角度差
+            const targetAngle = Math.atan2(dy, dx);
+            let angleDiff = Math.abs(targetAngle - angle);
+            if (angleDiff > Math.PI) angleDiff = 2 * Math.PI - angleDiff;
+            
+            // 计算垂直距离（目标到弹丸路径的距离）
+            const perpDist = dist * Math.sin(angleDiff);
+            
+            if (perpDist <= projectileWidth && angleDiff < Math.PI / 3) {
+                // 命中
+                const defense = players[pid]?.stats?.defense || 0;
+                const finalDamage = Math.max(1, skillDamage - defense);
+                target.hp -= finalDamage;
+                
+                hitTargets.push({
+                    targetId: pid,
+                    damage: finalDamage,
+                    targetHp: target.hp
+                });
+                
+                if (target.hp <= 0) {
+                    handleArenaPlayerDefeated(player.arenaRoomId, pid, playerId);
+                }
+            }
+        }
+    } else {
+        // 范围技能，检查范围内的敌人
+        for (let pid in room.arenaPlayers) {
+            if (pid === playerId) continue;
+            const target = room.arenaPlayers[pid];
+            if (target.team === arenaPlayer.team || target.hp <= 0) continue;
+            
+            const dx = target.x - arenaPlayer.x;
+            const dy = target.y - arenaPlayer.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            
+            if (dist <= skillRange) {
+                const defense = players[pid]?.stats?.defense || 0;
+                const finalDamage = Math.max(1, skillDamage - defense);
+                target.hp -= finalDamage;
+                
+                hitTargets.push({
+                    targetId: pid,
+                    damage: finalDamage,
+                    targetHp: target.hp
+                });
+                
+                if (target.hp <= 0) {
+                    handleArenaPlayerDefeated(player.arenaRoomId, pid, playerId);
+                }
+            }
+        }
+    }
+    
+    // 广播技能使用（包含技能信息用于客户端显示弹丸）
+    broadcastToArenaRoom(player.arenaRoomId, {
+        type: 'arena_skill',
+        playerId: playerId,
+        skillId: skillId,
+        skillIndex: skillIndex,
+        angle: angle,
+        skill: {
+            name: skill.name,
+            visual: skill.visual,
+            element: skill.element,
+            range: skill.range
+        },
+        casterX: arenaPlayer.x,
+        casterY: arenaPlayer.y,
+        hitTargets: hitTargets
+    });
+}
+
+// 玩家被击败
+function handleArenaPlayerDefeated(roomId, defeatedId, killerId) {
+    const room = arenaRooms[roomId];
+    if (!room) return;
+    
+    const defeated = players[defeatedId];
+    const killer = players[killerId];
+    
+    if (!defeated || !killer) return;
+    
+    // 记录战绩
+    const record = {
+        winner: killer.nickname,
+        winnerLevel: killer.stats.level,
+        loser: defeated.nickname,
+        loserLevel: defeated.stats.level,
+        timestamp: new Date().toISOString()
+    };
+    arenaRecords.push(record);
+    playerDataManager.saveArenaRecords(arenaRecords);
+    
+    // 广播击败消息
+    broadcastToArenaRoom(roomId, {
+        type: 'arena_player_defeated',
+        defeatedId: defeatedId,
+        defeatedName: defeated.nickname,
+        killerId: killerId,
+        killerName: killer.nickname
+    });
+    
+    // 检查是否有队伍全灭
+    const defeatedTeam = room.arenaPlayers[defeatedId].team;
+    let teamAlive = false;
+    
+    const teamMembers = defeatedTeam === 'red' ? room.redTeam : room.blueTeam;
+    for (let pid of teamMembers) {
+        if (room.arenaPlayers[pid] && room.arenaPlayers[pid].hp > 0) {
+            teamAlive = true;
+            break;
+        }
+    }
+    
+    if (!teamAlive) {
+        // 对方队伍获胜
+        const winningTeam = defeatedTeam === 'red' ? 'blue' : 'red';
+        handleArenaMatchEnd(roomId, winningTeam);
+    }
+}
+
+// 比赛结束
+function handleArenaMatchEnd(roomId, winningTeam) {
+    const room = arenaRooms[roomId];
+    if (!room) return;
+    
+    room.state = 'ended';
+    
+    // 广播比赛结果
+    broadcastToArenaRoom(roomId, {
+        type: 'arena_match_end',
+        winningTeam: winningTeam
+    });
+    
+    // 5秒后将所有玩家送回主世界
+    setTimeout(() => {
+        const allPlayers = [...room.redTeam, ...room.blueTeam];
+        for (let pid of allPlayers) {
+            const p = players[pid];
+            if (p) {
+                // 恢复原始位置
+                if (p.originalPosition) {
+                    p.x = p.originalPosition.x;
+                    p.y = p.originalPosition.y;
+                    delete p.originalPosition;
+                }
+                delete p.arenaRoomId;
+                
+                // 恢复HP
+                p.stats.hp = p.stats.maxHp;
+                
+                p.ws.send(JSON.stringify({
+                    type: 'arena_return_world',
+                    x: p.x,
+                    y: p.y,
+                    stats: p.stats
+                }));
+            }
+        }
+        
+        // 删除房间
+        delete arenaRooms[roomId];
+        console.log('[ARENA] 比赛结束，房间解散:', roomId);
+    }, 5000);
+    
+    console.log('[ARENA] 比赛结束:', roomId, '获胜队伍:', winningTeam);
+}
+
+// 广播给竞技场房间内所有玩家
+function broadcastToArenaRoom(roomId, data, exceptId) {
+    const room = arenaRooms[roomId];
+    if (!room) return;
+    
+    const allPlayers = [...room.redTeam, ...room.blueTeam];
+    for (let pid of allPlayers) {
+        if (pid === exceptId) continue;
+        const p = players[pid];
+        if (p && p.ws && p.ws.readyState === WebSocket.OPEN) {
+            p.ws.send(JSON.stringify(data));
+        }
+    }
+}
+
+/* =========================
    吸收魂骨
 ========================= */
 function handleAbsorbSoulBone(playerId, boneIndex) {
@@ -2922,7 +4991,15 @@ function checkTrainingProgress(player, type) {
         if (newBonus > training.hpBonus) {
             const gained = newBonus - training.hpBonus;
             training.hpBonus = newBonus;
-            player.stats.maxHp = 100 + player.stats.level * 10 + training.hpBonus;
+            // 重新计算maxHp，保留所有加成
+            const baseStats = calculatePlayerStats(
+                player.stats.level,
+                player.stats.soulSpirit,
+                player.stats.soulRings,
+                player.stats.soulBones,
+                player.stats.training
+            );
+            player.stats.maxHp = baseStats.maxHp;
             upgraded = true;
             message = `体魄锻炼！HP上限+${gained}，当前加成:${training.hpBonus}/${TRAINING_CONFIG.hpMaxBonus}`;
             console.log('[TRAINING]', player.nickname, message);
@@ -2935,7 +5012,15 @@ function checkTrainingProgress(player, type) {
         if (newDefBonus > training.defenseBonus) {
             const defGained = newDefBonus - training.defenseBonus;
             training.defenseBonus = newDefBonus;
-            player.stats.defense = (player.stats.defense || 0) + defGained;
+            // 重新计算defense
+            const baseStats = calculatePlayerStats(
+                player.stats.level,
+                player.stats.soulSpirit,
+                player.stats.soulRings,
+                player.stats.soulBones,
+                player.stats.training
+            );
+            player.stats.defense = baseStats.defense;
             message += ` 防御锻炼！防御+${defGained}，当前加成:${training.defenseBonus}/${TRAINING_CONFIG.defMaxBonus}`;
             // 防御锻炼
         }
@@ -2950,7 +5035,15 @@ function checkTrainingProgress(player, type) {
         if (newBonus > training.mpBonus) {
             const gained = newBonus - training.mpBonus;
             training.mpBonus = newBonus;
-            player.stats.maxMp = 100 + player.stats.level * 10 + training.mpBonus;
+            // 重新计算maxMp，保留所有加成
+            const baseStats = calculatePlayerStats(
+                player.stats.level,
+                player.stats.soulSpirit,
+                player.stats.soulRings,
+                player.stats.soulBones,
+                player.stats.training
+            );
+            player.stats.maxMp = baseStats.maxMp;
             upgraded = true;
             message = `精神锻炼！MP上限+${gained}，当前加成:${training.mpBonus}/${TRAINING_CONFIG.mpMaxBonus}`;
         }
@@ -2980,46 +5073,76 @@ function calculateRingLevelMultiplier(soulRings) {
     let totalLevelBonus = 0;
     for (const ring of soulRings) {
         const ringLevel = ring.level || 1;
-        // 每个魂环贡献: 基础0.06 + 
-        // 修改为：基础0.06 + 每级0.002
-        totalLevelBonus += 0.06 + (ringLevel - 1) * 0.003;
+        // 降低魂环系数，避免伤害过高
+        // 每个魂环贡献: 基础0.05 + 每20级额外+0.02
+        // 1-19级: +5%, 20-39级: +7%, 40-59级: +9%, ..., 100级: +15%
+        totalLevelBonus += 0.05 + Math.floor(ringLevel / 20) * 0.02;
     }
     
+    // 10个100级魂环: 1 + 10 * 0.15 = 2.5（之前是7.0）
     return 1 + totalLevelBonus;
 }
 
 // 计算玩家技能伤害
+// 新公式设计目标:
+// - 1级玩家(0魂环): 约30-50伤害
+// - 50级玩家(5魂环): 约150-300伤害
+// - 100级玩家(10魂环): 约500-800伤害
+// - 同等级同技能，18级魂环比11级魂环伤害高
 function calculatePlayerSkillDamage(player, skill) {
-    const baseDamage = skill.damage || 50;
+    const baseDamage = skill.damage || 30;
     const level = player.stats.level || 1;
     const spiritAttack = player.stats.soulSpirit ? player.stats.soulSpirit.baseStats.attack : 0;
     const soulRings = player.stats.soulRings || [];
-    const boneAttack = player.stats.attack || 0; // 魂骨加成的攻击力
+    const playerAttack = player.stats.attack || 10; // 玩家总攻击力
     
-    // 伤害公式: 基础伤害 × (1 + 等级/100) × (1 + 武魂攻击/50) × 魂环等级系数 × (1 + 魂骨攻击/100)
-    const levelMult = 1 + level / 100;
-    const spiritMult = 1 + spiritAttack / 50;
-    const ringMult = calculateRingLevelMultiplier(soulRings); // 根据魂环等级计算
-    const boneMult = 1 + boneAttack / 100;
+    // 简化伤害公式，避免多重乘数导致伤害爆炸
+    // 最终伤害 = 基础伤害 + 攻击力加成 + 等级加成 + 魂环加成
     
-    const finalDamage = Math.floor(baseDamage * levelMult * spiritMult * ringMult * boneMult);
+    // 攻击力加成: 攻击力的30%
+    const attackBonus = playerAttack * 0.3;
     
-    // 伤害计算完成
+    // 等级加成: 每级+2伤害
+    const levelBonus = level * 2;
+    
+    // 魂环加成: 根据魂环数量和等级
+    let ringBonus = 0;
+    for (const ring of soulRings) {
+        const ringLevel = ring.level || 1;
+        // 每个魂环贡献: 基础10 + 等级/5
+        ringBonus += 10 + Math.floor(ringLevel / 5);
+    }
+    
+    // 武魂系数: 1.0 ~ 1.3
+    const spiritMult = 1 + spiritAttack / 100;
+    
+    // 技能魂环等级系数: 根据该技能对应的魂环等级
+    const skillRingLevel = skill.ringLevel || 10;
+    const skillRingMult = 1 + (skillRingLevel - 10) * 0.005; // 每级+0.5%
+    
+    const finalDamage = Math.floor((baseDamage + attackBonus + levelBonus + ringBonus) * spiritMult * skillRingMult);
+    
+    // 调试日志
+    // console.log(`[技能伤害] Lv${level}, 基础${baseDamage}, 攻击加成${attackBonus.toFixed(0)}, 等级加成${levelBonus}, 魂环加成${ringBonus}, 武魂系数${spiritMult.toFixed(2)}, 最终${finalDamage}`);
     
     return finalDamage;
 }
 
 // 计算魂兽技能伤害
+// 设计目标:
+// - 10级魂兽: 约30-50伤害
+// - 50级魂兽: 约100-200伤害
+// - 100级Boss: 约300-600伤害
 function calculateMonsterSkillDamage(monster, skill) {
     const baseDamage = skill.damage || 20;
     const level = monster.level || 10;
     const monsterAttack = monster.attack || 10;
     
-    // 伤害公式: 基础伤害 × (1 + 等级/100) × (攻击力/40)
-    const levelMult = 1 + level / 100;
-    const attackMult = monsterAttack / 40; // 提高魂兽伤害系数（从50改为40）
+    // 伤害公式: (基础伤害 + 攻击力×0.3) × 等级系数
+    const levelMult = 1 + level / 50; // 等级系数更高: 1级=1.02, 50级=2.0, 100级=3.0
+    const attackBonus = monsterAttack * 0.3;
     
-    const finalDamage = Math.floor(baseDamage * levelMult * Math.max(1, attackMult));
+    const finalDamage = Math.floor((baseDamage + attackBonus) * levelMult);
     
     return finalDamage;
 }
@@ -3029,12 +5152,14 @@ function calculatePlayerHealAmount(player, skill) {
     const baseHeal = skill.heal || skill.damage || 50;
     const level = player.stats.level || 1;
     const soulRings = player.stats.soulRings || [];
+    const maxHp = player.stats.maxHp || 100;
     
-    // 治疗公式: 基础治疗 × (1 + 等级/100) × 魂环等级系数
+    // 治疗公式: (基础治疗 + 最大生命值的5%) × 等级系数 × 魂环系数
     const levelMult = 1 + level / 100;
-    const ringMult = calculateRingLevelMultiplier(soulRings); // 根据魂环等级计算
+    const ringMult = calculateRingLevelMultiplier(soulRings);
+    const hpBonus = maxHp * 0.05; // 最大生命值的5%加入治疗
     
-    return Math.floor(baseHeal * levelMult * ringMult);
+    return Math.floor((baseHeal + hpBonus) * levelMult * ringMult);
 }
 
 function handleUseSkill(playerId, skillId, skillIndex, angle) {
@@ -3053,10 +5178,14 @@ function handleUseSkill(playerId, skillId, skillIndex, angle) {
         return;
     }
     
-    // 检查MP（头骨可能减少MP消耗）
-    let mpCost = skill.mpCost || 20;
+    // 根据技能槽位计算MP消耗（越高级消耗越多）
+    // 1技能: 10MP, 2技能: 15MP, ..., 10技能: 55MP
+    const SKILL_SLOT_MP_COSTS = [30, 50, 70, 90, 120, 140, 170, 200, 250, 350];
+    let mpCost = SKILL_SLOT_MP_COSTS[skillIndex] || 20;
+    
+    // 头骨减少20%MP消耗
     if (player.stats.soulBones && player.stats.soulBones.head) {
-        mpCost = Math.floor(mpCost * 0.8); // 头骨减少20%MP消耗
+        mpCost = Math.floor(mpCost * 0.8);
     }
     
     if (player.stats.mp < mpCost) {
@@ -3093,7 +5222,7 @@ function handleUseSkill(playerId, skillId, skillIndex, angle) {
                 // 发射弹丸（向指定方向）
                 const projectileId = `player_proj_${playerId}_${Date.now()}`;
                 const projectileSpeed = 500;
-                const projectileRange = range * 1.5; // 弹丸飞行距离
+                const projectileRange = range * 3; // 弹丸飞行距离（增加到3倍）
                 
                 // 计算目标位置（基于角度和范围），如果没有角度则使用玩家朝向
                 const shootAngle = (angle !== undefined && angle !== null) ? angle : (player.direction || 0);
@@ -3129,19 +5258,74 @@ function handleUseSkill(playerId, skillId, skillIndex, angle) {
                         monster.hp -= actualDamage;
                         targets.push({ id: mid, damage: actualDamage });
                         
+                        // 如果技能有眩晕效果，应用到怪物
+                        if (skill.stun || skill.controlType) {
+                            const stunDuration = skill.stun || 2000;
+                            monster.isStunned = true;
+                            monster.stunEndTime = Date.now() + stunDuration;
+                            monster.targetId = null; // 清除目标
+                            
+                            // 定时解除眩晕
+                            setTimeout(() => {
+                                if (monsters[mid]) {
+                                    monsters[mid].isStunned = false;
+                                    monsters[mid].stunEndTime = 0;
+                                }
+                            }, stunDuration);
+                        }
+                        
+                        // 如果技能有持续伤害（DOT）
+                        if (skill.dot) {
+                            const dotDamage = skill.dot.damage || 10;
+                            const dotDuration = skill.dot.duration || 5000;
+                            const dotInterval = 1000; // 每秒一次
+                            let dotTicks = Math.floor(dotDuration / dotInterval);
+                            
+                            const dotTimer = setInterval(() => {
+                                if (monsters[mid] && dotTicks > 0) {
+                                    monsters[mid].hp -= dotDamage;
+                                    dotTicks--;
+                                    
+                                    // 广播DOT伤害
+                                    broadcastAll({
+                                        type: 'dot_damage',
+                                        targetId: mid,
+                                        damage: dotDamage,
+                                        hp: monsters[mid].hp,
+                                        maxHp: monsters[mid].maxHp
+                                    });
+                                    
+                                    // 检查怪物死亡
+                                    if (monsters[mid].hp <= 0) {
+                                        clearInterval(dotTimer);
+                                        handleMonsterDeath(playerId, mid);
+                                    }
+                                } else {
+                                    clearInterval(dotTimer);
+                                }
+                            }, dotInterval);
+                        }
+                        
                         // 如果不是AOE，只攻击一个目标
                         if (!aoe) break;
                     }
                 }
                 
-                // 广播技能效果
+                // 广播技能效果（包含怪物血量信息）
+                const targetsWithHp = targets.map(t => ({
+                    id: t.id,
+                    damage: t.damage,
+                    hp: monsters[t.id]?.hp || 0,
+                    maxHp: monsters[t.id]?.maxHp || 1
+                }));
+                
                 broadcastAll({
                     type: 'skill_effect',
                     playerId: playerId,
                     skillId: skillId,
                     skillType: skill.type,
                     visual: visual,
-                    targets: targets.map(t => t.id),
+                    targets: targetsWithHp,
                     damage: damage,
                     x: player.x,
                     y: player.y,
@@ -3158,35 +5342,37 @@ function handleUseSkill(playerId, skillId, skillIndex, angle) {
         case 'buff':
             // 增益技能：暂时提升属性
             if (skill.effect) {
-                // 保存原始属性
-                if (!player.originalStats) {
-                    player.originalStats = {
-                        attack: player.stats.attack || 0,
-                        defense: player.stats.defense || 0,
-                        speed: player.stats.speed || 0
-                    };
-                }
-                
-                // 应用增益（根据等级放大效果）
+                // 计算增益值（根据等级放大效果）
                 const buffMult = 1 + (player.stats.level || 1) / 100;
-                if (skill.effect.attack) {
-                    player.stats.attack = (player.stats.attack || 0) + Math.floor(skill.effect.attack * buffMult);
-                }
-                if (skill.effect.defense) {
-                    player.stats.defense = (player.stats.defense || 0) + Math.floor(skill.effect.defense * buffMult);
-                }
-                if (skill.effect.speed) {
-                    player.stats.speed = (player.stats.speed || 0) + Math.floor(skill.effect.speed * buffMult);
+                const attackBonus = skill.effect.attack ? Math.floor(skill.effect.attack * buffMult) : 0;
+                const defenseBonus = skill.effect.defense ? Math.floor(skill.effect.defense * buffMult) : 0;
+                const speedBonus = skill.effect.speed ? Math.floor(skill.effect.speed * buffMult) : 0;
+                
+                // 应用增益
+                player.stats.attack = (player.stats.attack || 0) + attackBonus;
+                player.stats.defense = (player.stats.defense || 0) + defenseBonus;
+                player.stats.speed = (player.stats.speed || 0) + speedBonus;
+                
+                // 通知玩家buff开始
+                if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+                    player.ws.send(JSON.stringify({
+                        type: 'buff_applied',
+                        skillName: skill.name,
+                        attackBonus: attackBonus,
+                        defenseBonus: defenseBonus,
+                        speedBonus: speedBonus,
+                        duration: skill.duration || 5000
+                    }));
                 }
                 
-                // 持续时间后恢复
+                // 持续时间后移除增益
                 const duration = skill.duration || 5000;
                 setTimeout(() => {
-                    if (players[playerId] && player.originalStats) {
-                        player.stats.attack = player.originalStats.attack;
-                        player.stats.defense = player.originalStats.defense;
-                        player.stats.speed = player.originalStats.speed;
-                        player.originalStats = null;
+                    if (players[playerId]) {
+                        // 移除增益值（而不是恢复到原始值）
+                        player.stats.attack = Math.max(0, (player.stats.attack || 0) - attackBonus);
+                        player.stats.defense = Math.max(0, (player.stats.defense || 0) - defenseBonus);
+                        player.stats.speed = Math.max(0, (player.stats.speed || 0) - speedBonus);
                         
                         // 通知玩家buff结束
                         if (player.ws && player.ws.readyState === WebSocket.OPEN) {
@@ -3254,7 +5440,8 @@ function handleUseSkill(playerId, skillId, skillIndex, angle) {
     }));
     
     // 检查怪物是否死亡
-    for (let mid of targets) {
+    for (let target of targets) {
+        const mid = target.id;
         if (monsters[mid] && monsters[mid].hp <= 0) {
             handleMonsterDeath(playerId, mid);
         }
@@ -3385,8 +5572,8 @@ function handleMonsterDeath(playerId, targetId) {
         }, 180000);
     }
     
-    // 掉落魂骨（5%概率，Boss 50%概率）
-    const boneDropChance = monster.isBoss ? 0.5 : 0.01;
+    // 掉落魂骨（基于等级：50级以下1%，50-99级10%-40%，Boss 50%）
+    const boneDropChance = calculateBoneDropChance(beastLevel, monster.isBoss);
     if (Math.random() < boneDropChance) {
         const boneId = 'bone_' + Date.now();
         const part = ['head', 'torso', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg'][Math.floor(Math.random() * 6)];
@@ -3434,7 +5621,7 @@ function handleMonsterDeath(playerId, targetId) {
 }
 
 /* =========================
-   玩家死亡处理 - 永久死亡，销户存档
+   玩家死亡处理 - 先进入濒死状态
 ========================= */
 function handlePlayerDeath(playerId, killerType, killerLevel) {
     try {
@@ -3442,8 +5629,70 @@ function handlePlayerDeath(playerId, killerType, killerLevel) {
         if (!player) return;
         
         // 防止重复处理
-        if (player.isDead) return;
+        if (player.isDead || player.isDying) return;
+        
+        const nickname = player.nickname || 'unknown';
+        const playerX = player.x || 0;
+        const playerY = player.y || 0;
+        
+        console.log('[DYING] 玩家', nickname, '被', killerType, 'Lv', killerLevel, '击倒 - 进入濒死状态');
+        
+        // 设置濒死状态
+        player.isDying = true;
+        player.dyingTime = Date.now();
+        player.dyingKiller = killerType;
+        player.dyingKillerLevel = killerLevel;
+        player.stats.hp = 0;
+        
+        // 通知濒死玩家
+        if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+            player.ws.send(JSON.stringify({
+                type: 'player_dying',
+                killedBy: killerType || 'unknown',
+                killerLevel: killerLevel || 0,
+                timeLimit: 30 * 60 * 1000 // 30分钟
+            }));
+        }
+        
+        // 广播给所有玩家（显示SOS标记）
+        broadcastAll({
+            type: 'player_sos',
+            dyingPlayerId: playerId,
+            nickname: nickname,
+            x: playerX,
+            y: playerY,
+            killedBy: killerType || 'unknown'
+        });
+        
+        // 30分钟后如果还没被救，执行真正死亡
+        player.dyingTimer = setTimeout(() => {
+            if (player.isDying) {
+                console.log('[DYING] 玩家', nickname, '濒死超时，执行永久死亡');
+                executeRealDeath(playerId, killerType, killerLevel);
+            }
+        }, 30 * 60 * 1000); // 30分钟
+        
+    } catch (error) {
+        console.error('[DYING] 处理濒死时发生错误:', error.message, error.stack);
+    }
+}
+
+/* =========================
+   执行真正的永久死亡 - 销户存档
+========================= */
+function executeRealDeath(playerId, killerType, killerLevel) {
+    try {
+        const player = players[playerId];
+        if (!player) return;
+        
+        // 清除濒死计时器
+        if (player.dyingTimer) {
+            clearTimeout(player.dyingTimer);
+            player.dyingTimer = null;
+        }
+        
         player.isDead = true;
+        player.isDying = false;
         
         const nickname = player.nickname || 'unknown';
         const playerWs = player.ws;
@@ -3495,8 +5744,12 @@ function handlePlayerDeath(playerId, killerType, killerLevel) {
             console.error('[DEATH] 发送消息失败:', e.message);
         }
         
-        // 4. 广播玩家离开
+        // 4. 广播玩家离开和SOS取消
         try {
+            broadcastAll({
+                type: 'player_sos_cancel',
+                dyingPlayerId: playerId
+            });
             broadcast({
                 type: 'player_leave',
                 id: playerId
@@ -3511,6 +5764,103 @@ function handlePlayerDeath(playerId, killerType, killerLevel) {
         console.log('[DEATH] 玩家', nickname, '已从游戏中移除');
     } catch (error) {
         console.error('[DEATH] 处理死亡时发生错误:', error.message, error.stack);
+    }
+}
+
+/* =========================
+   救援濒死玩家
+========================= */
+function handleRescuePlayer(rescuerId, dyingPlayerId) {
+    try {
+        const rescuer = players[rescuerId];
+        const dyingPlayer = players[dyingPlayerId];
+        
+        if (!rescuer || !dyingPlayer) {
+            console.log('[RESCUE] 救援失败：玩家不存在');
+            return;
+        }
+        
+        if (!dyingPlayer.isDying) {
+            console.log('[RESCUE] 救援失败：目标不在濒死状态');
+            return;
+        }
+        
+        // 检查距离（100像素内才能救援）
+        const dx = rescuer.x - dyingPlayer.x;
+        const dy = rescuer.y - dyingPlayer.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > 100) {
+            if (rescuer.ws && rescuer.ws.readyState === WebSocket.OPEN) {
+                rescuer.ws.send(JSON.stringify({
+                    type: 'rescue_failed',
+                    reason: '距离太远，请靠近濒死玩家'
+                }));
+            }
+            return;
+        }
+        
+        // 清除濒死计时器
+        if (dyingPlayer.dyingTimer) {
+            clearTimeout(dyingPlayer.dyingTimer);
+            dyingPlayer.dyingTimer = null;
+        }
+        
+        // 复活濒死玩家
+        dyingPlayer.isDying = false;
+        dyingPlayer.dyingTime = null;
+        dyingPlayer.dyingKiller = null;
+        dyingPlayer.dyingKillerLevel = null;
+        
+        // 恢复10%生命值
+        const maxHp = dyingPlayer.stats.maxHp || 100;
+        dyingPlayer.stats.hp = Math.floor(maxHp * 0.1);
+        
+        // 金币转移（濒死玩家扣200给救援者，可以为负）
+        const rescueReward = 200;
+        dyingPlayer.inventory.gold = (dyingPlayer.inventory.gold || 0) - rescueReward;
+        rescuer.inventory.gold = (rescuer.inventory.gold || 0) + rescueReward;
+        
+        const dyingNickname = dyingPlayer.nickname || 'unknown';
+        const rescuerNickname = rescuer.nickname || 'unknown';
+        
+        console.log('[RESCUE] 玩家', rescuerNickname, '救援了', dyingNickname, '，获得', rescueReward, '金币');
+        
+        // 通知被救玩家
+        if (dyingPlayer.ws && dyingPlayer.ws.readyState === WebSocket.OPEN) {
+            dyingPlayer.ws.send(JSON.stringify({
+                type: 'player_rescued',
+                rescuerName: rescuerNickname,
+                newHp: dyingPlayer.stats.hp,
+                goldPaid: rescueReward,
+                newGold: dyingPlayer.inventory.gold
+            }));
+        }
+        
+        // 通知救援者
+        if (rescuer.ws && rescuer.ws.readyState === WebSocket.OPEN) {
+            rescuer.ws.send(JSON.stringify({
+                type: 'rescue_success',
+                rescuedName: dyingNickname,
+                goldReceived: rescueReward,
+                newGold: rescuer.inventory.gold
+            }));
+        }
+        
+        // 广播取消SOS标记
+        broadcastAll({
+            type: 'player_sos_cancel',
+            dyingPlayerId: dyingPlayerId
+        });
+        
+        // 广播玩家状态更新
+        broadcast({
+            type: 'player_revived',
+            playerId: dyingPlayerId,
+            hp: dyingPlayer.stats.hp
+        });
+        
+    } catch (error) {
+        console.error('[RESCUE] 救援时发生错误:', error.message, error.stack);
     }
 }
 

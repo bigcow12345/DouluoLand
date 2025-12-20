@@ -29,6 +29,18 @@ const MAP_AREAS = {
         level: 0
     },
     
+    // 武魂斗魂场入口（城镇右上角，200x200）
+    arena_entrance: {
+        id: "arena_entrance",
+        name: "武魂斗魂场",
+        bounds: { x: 500, y: -700, width: 200, height: 200 },
+        safeZone: true,
+        features: ["arena", "noPVP"],
+        bgColor: 0x4a0080,
+        element: null,
+        level: 0
+    },
+    
     // === 海洋/湖泊区域（水属性）===
     // A行全部（最远，等级5）
     ocean_A1: { id: "ocean_A1", name: "北海深渊(Boss)", bounds: getGridCoords(1, 0), safeZone: false, element: "water", bgColor: 0x0f172a, level: 6, isBoss: true },
@@ -101,24 +113,36 @@ function isInSafeZone(x, y) {
 }
 
 // 获取区域的魂兽等级范围（5层分布）
-// 第1层：0-19级，第2层：20-39级，第3层：40-59级，第4层：60-79级，第5层：80-100级
+// 每层限制最高等级，低级魂兽在所有区域都可能出现
+// 等级分布采用正态分布，偏向区域最高等级
 function getMonsterLevelRange(areaId) {
     const area = MAP_AREAS[areaId];
     if (!area || area.safeZone) return null;
     
     const baseLevel = area.level || 1;
     
-    // 5层等级分布 + Boss区域
+    // 5层等级分布：min始终为1，max随区域等级提升
     const levelRanges = {
         1: { min: 1, max: 19 },
-        2: { min: 20, max: 29 },
-        3: { min: 30, max: 59 },
-        4: { min: 60, max: 79 },
-        5: { min: 80, max: 99 },
+        2: { min: 1, max: 29 },
+        3: { min: 1, max: 59 },
+        4: { min: 1, max: 79 },
+        5: { min: 1, max: 99 },
         6: { min: 100, max: 100 }  // Boss区域，固定100级
     };
     
     return levelRanges[baseLevel] || { min: 1, max: 19 };
+}
+
+// 计算魂骨掉落概率（基于魂兽等级）
+// 50级以下：1%，50-99级：10%-40%线性增长，100级Boss：50%
+function calculateBoneDropChance(monsterLevel, isBoss) {
+    if (isBoss) return 0.5; // Boss固定50%
+    if (monsterLevel < 50) return 0.01; // 50级以下1%
+    // 50-99级：从10%线性增长到40%
+    // level 50 -> 10%, level 99 -> 40%
+    const progress = (monsterLevel - 50) / 49; // 0到1
+    return 0.10 + progress * 0.30; // 10% + 0-30%
 }
 
 // 导出配置
@@ -128,6 +152,7 @@ if (typeof module !== 'undefined' && module.exports) {
         getAreaByPosition, 
         isInSafeZone,
         getMonsterLevelRange,
+        calculateBoneDropChance,
         GRID_SIZE,
         MAP_SIZE,
         MAP_HALF

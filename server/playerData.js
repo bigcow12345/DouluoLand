@@ -7,6 +7,7 @@ const PLAYERS_FILE = path.join(DATA_DIR, 'players.json');
 const DEAD_PLAYERS_FILE = path.join(DATA_DIR, 'dead_players.json');
 const SHOP_FILE = path.join(DATA_DIR, 'shop.json');
 const MONSTERS_FILE = path.join(DATA_DIR, 'monsters.json');
+const ARENA_RECORDS_FILE = path.join(DATA_DIR, 'arena_records.json');
 
 // 确保数据目录存在
 if (!fs.existsSync(DATA_DIR)) {
@@ -228,6 +229,38 @@ class PlayerDataManager {
             return true;
         } catch (error) {
             console.error('[MonstersData] 保存失败:', error);
+            return false;
+        }
+    }
+    
+    // ============ 竞技场战绩持久化 ============
+    
+    loadArenaRecords() {
+        try {
+            if (fs.existsSync(ARENA_RECORDS_FILE)) {
+                const data = fs.readFileSync(ARENA_RECORDS_FILE, 'utf8');
+                console.log('[ArenaData] 加载竞技场战绩成功');
+                return JSON.parse(data);
+            }
+        } catch (error) {
+            console.error('[ArenaData] 加载失败:', error);
+        }
+        return [];
+    }
+    
+    saveArenaRecords(records) {
+        try {
+            // 只保留最近100条记录
+            const recentRecords = records.slice(-100);
+            fs.writeFileSync(
+                ARENA_RECORDS_FILE,
+                JSON.stringify(recentRecords, null, 2),
+                'utf8'
+            );
+            console.log('[ArenaData] 保存成功，战绩数量:', recentRecords.length);
+            return true;
+        } catch (error) {
+            console.error('[ArenaData] 保存失败:', error);
             return false;
         }
     }

@@ -36,6 +36,13 @@ const SHOP_ITEMS = {
             type: 'upgrade',
             price: 200,
             description: '回蓝药上限+5'
+        },
+        absorb_pill: {
+            id: 'absorb_pill',
+            name: '凝魂丹',
+            type: 'consumable',
+            price: 200,
+            description: '提高魂环吸收成功率，效果可叠加但递减'
         }
         // 注意：魂骨只能从玩家售卖的库存中购买，不在固定商品列表中
     },
